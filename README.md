@@ -22,7 +22,7 @@ https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/repo.json
 | <img src=".github/assets/icons/ArrowTV.png" width="20" height="20"> ArrowTV | [arrowtv.net](https://arrowtv.net) | ✅ Stable |
 | <img src=".github/assets/icons/BlurayUFR.png" width="20" height="20"> BlurayUFR | [blurayufr.site](https://blurayufr.site) | ✅ Stable |
 | <img src=".github/assets/icons/DrakorKita.png" width="20" height="20"> DrakorKita | [drakor.kita.mobi](https://drakor.kita.mobi) | ✅ Stable |
-| <img src=".github/assets/icons/GfyMultimedx.png" width="20" height="20"> GfyMultimedx | [gfymultimedx.online](https://gfymultimedx.online) | ⚠️ Login OTP email dari pengaturan plugin (⚙) |
+| <img src=".github/assets/icons/GfyMultimedx.png" width="20" height="20"> GfyMultimedx | [gfymultimedx.online](https://gfymultimedx.online) | ⚠️ Login lewat pengaturan plugin (⚙), halaman situs |
 | <img src=".github/assets/icons/Idlix.png" width="20" height="20"> Idlix | [z4.idlixku.com](https://z4.idlixku.com) | ⚠️ Development |
 | <img src=".github/assets/icons/JuraganFilm.png" width="20" height="20"> Juragan Film | [tv55.juragan.film](https://tv55.juragan.film) | ⚠️ Development |
 | <img src=".github/assets/icons/kawanfilm.png" width="20" height="20"> KawanFilm | [web.kawanfilm21.co](https://web.kawanfilm21.co) | ⚠️ Development |

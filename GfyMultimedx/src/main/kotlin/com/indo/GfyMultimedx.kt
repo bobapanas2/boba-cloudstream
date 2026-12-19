@@ -25,28 +25,28 @@ class GfyMultimedx : MainAPI() {
     )
 
     private fun getAuthHeaders(): Map<String, String> {
-        val cookie = GfyAuth.sessionCookie(
-            com.lagradost.cloudstream3.CommonActivity.activity
-        )
-        return if (!cookie.isNullOrBlank()) {
-            headers + mapOf("Cookie" to cookie)
-        } else {
-            headers
-        }
+        val ctx = com.lagradost.cloudstream3.CommonActivity.activity
+        val cookie = GfyAuth.sessionCookie(ctx)
+        if (cookie.isNullOrBlank()) return headers
+        // Cookie sesi hasil login halaman situs terikat UA WebView
+        // saat login; pakai UA yang sama agar sesi diterima.
+        val ua = GfyAuth.sessionUserAgent(ctx)
+        val base = if (ua.isNullOrBlank()) headers else headers + mapOf("User-Agent" to ua)
+        return base + mapOf("Cookie" to cookie)
     }
 
     private fun loginRequiredMessage(hadSession: Boolean): String {
-        val ctx = com.lagradost.cloudstream3.CommonActivity.activity
         return if (hadSession) {
-            // Jangan hapus sesi/pending dari jalur detail: form
-            // verifikasi anti-bot bukan bukti sesi kedaluwarsa, dan
-            // menghapusnya membunuh kode OTP yang sedang ditunggu.
-            "Sesi login GfyMultimedx tertahan verifikasi situs. Login ulang lewat " +
-                "Extensions > GfyMultimedx > tombol pengaturan (⚙), lalu minta kode OTP baru."
+            // Jangan hapus sesi dari jalur detail: form verifikasi
+            // anti-bot bukan bukti sesi kedaluwarsa.
+            "Sesi login GfyMultimedx kedaluwarsa atau tertahan verifikasi situs. " +
+                "Login ulang lewat Extensions > GfyMultimedx > tombol pengaturan (⚙) " +
+                "> Login lewat halaman situs."
         } else {
-            "GfyMultimedx mewajibkan login kode OTP email untuk membuka film/episode. " +
-                "Login lewat Extensions > GfyMultimedx > tombol pengaturan (⚙): " +
-                "masukkan email, minta kode, lalu masukkan 6 angkanya."
+            "GfyMultimedx mewajibkan login untuk membuka film/episode. " +
+                "Login lewat Extensions > GfyMultimedx > tombol pengaturan (⚙) " +
+                "> Login lewat halaman situs, selesaikan login di sana, " +
+                "lalu tekan \"Sudah login, simpan sesi\"."
         }
     }
 
