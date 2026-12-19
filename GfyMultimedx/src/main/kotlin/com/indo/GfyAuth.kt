@@ -18,7 +18,7 @@ import kotlinx.coroutines.withContext
 /**
  * Login OTP email GfyMultimedx.
  *
- * Alur situs (terbukti 19 Des 2026): POST /akun/masuk dengan email
+ * Alur situs: POST /akun/masuk dengan email
  * mengirim kode 6 angka ke email (berlaku 10 menit, maksimal 5
  * percobaan, kirim ulang jeda 60 detik), lalu POST /akun/otp dengan
  * kode itu membuat sesi login (cookie laravel-session). Akun dibuat

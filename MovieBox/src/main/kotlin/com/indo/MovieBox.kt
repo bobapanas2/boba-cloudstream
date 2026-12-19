@@ -223,8 +223,8 @@ class MovieBox : MainAPI() {
         val poster = (subject["cover"] as? Map<*, *>)?.get("url")?.toString()
         val tags = subject["genre"]?.toString()?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }.orEmpty()
         val tvType = toTvType(toInt(subject["subjectType"]), subject["genre"]?.toString())
-        // Catatan: nama field durasi/trailer/backdrop di respons detail API
-        // ini tidak terbukti dari kode parsing yang ada, jadi tidak ditebak.
+        // Nama field durasi/trailer/backdrop di respons detail API ini
+        // tidak tersedia, jadi tidak ditebak.
         // Ketiganya diisi TmdbHelper.enrich di bawah (pencocokan ketat,
         // hanya field kosong).
         val year = subject["releaseDate"]?.toString()?.take(4)?.toIntOrNull()
@@ -344,7 +344,7 @@ class MovieBox : MainAPI() {
 
             for ((curSe, curEp) in tryConfigs) {
                 // Host SPA harus themoviebox.org: host lama ditolak
-                // 403 invalid region, host ini terbukti 200.
+                // 403 invalid region.
                 val spaReferer = "$mainUrl/spa/videoPlayPage/movies/$detailPath?id=$dubId&type=/movie/detail&detailSe=$curSe&detailEp=$curEp&lang=en"
                 val headers = mapOf(
                     "Accept" to "application/json",

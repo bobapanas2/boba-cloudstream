@@ -476,7 +476,7 @@ class PusatFilm : MainAPI() {
                             json = JsonAsString(actionPayload)
                         ).text
                         // reason signed-out berarti server menolak sesi:
-                        // gagal jujur, jangan pura-pura dapat tautan.
+                        // laporkan kegagalan apa adanya.
                         val signedOut = actionRes.contains("signed-out") ||
                             Regex(""""reason"\s*:\s*"signed""").containsMatchIn(actionRes)
                         val actionEmbed = if (signedOut) null else

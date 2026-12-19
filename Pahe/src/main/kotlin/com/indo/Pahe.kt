@@ -9,9 +9,8 @@ import java.net.URLEncoder
 // Pahe.ink memakai tema TieLabs + plugin IMDbWP untuk metadata (rating, genre, tahun).
 // Halaman tidak di-render via JS, jadi cukup HTML scraping biasa.
 //
-// Jujur soal putar/unduh: semua link unduhan Pahe berada di balik shortener
-// + captcha, jadi tidak ada jalur putar/unduh yang bisa diambil dari sini
-// (resolver captcha sengaja TIDAK dibangun). Plugin ini katalog saja:
+// Semua link unduhan Pahe berada di balik shortener + captcha, jadi
+// tidak ada jalur putar/unduh yang bisa diambil dari sini. Plugin ini katalog saja:
 // jelajah, cari, dan metadata detail; loadLinks selalu false.
 class Pahe : MainAPI() {
     override var mainUrl = "https://pahe.ink"
@@ -272,8 +271,7 @@ class Pahe : MainAPI() {
     // -------------------------------------------------------------------------
     // Links: katalog saja. Semua link unduhan Pahe berada di balik
     // shortener + captcha, jadi tidak ada yang bisa diputar/diunduh dari
-    // sini dan resolver captcha sengaja tidak dibangun. Jujur false,
-    // bukan pura-pura berhasil tanpa link.
+    // sini. Mengembalikan false apa adanya.
     // -------------------------------------------------------------------------
 
     override suspend fun loadLinks(

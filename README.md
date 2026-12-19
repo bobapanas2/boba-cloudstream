@@ -34,7 +34,7 @@
 |---|---|
 | Isi | Fokus film, series, dan drama subtitle Indonesia; tidak ada plugin khusus anime/dewasa, dan katalog tiap sumber ditampilkan **apa adanya tanpa penyaringan** |
 | Metadata | Dilengkapi TMDB: poster, backdrop, sinopsis Bahasa Indonesia, rating, tahun, genre, pemeran, sutradara, dan trailer, dengan pencocokan judul + tahun yang ketat supaya film tidak tertukar |
-| Perawatan | Domain situs dipantau; kalau situs pindah domain, plugin dipindah mengikuti. Status tiap sumber ditulis jujur di tabel di bawah |
+| Perawatan | Domain situs dipantau; kalau situs pindah domain, plugin dipindah mengikuti. Status tiap sumber ditulis apa adanya di tabel di bawah |
 | Update | Plugin diperbarui otomatis dari repository ini setiap ada versi baru |
 
 ## Instalasi
@@ -53,11 +53,11 @@ https://raw.githubusercontent.com/bobapanas2/nonton-indo/builds/repo.json
 
 ## Daftar Sumber
 
-Status ditulis apa adanya dari hasil audit terakhir, bukan sekadar klaim:
+Status ditulis apa adanya dari hasil pemeriksaan terakhir:
 
 - ✅ **Stable** — sudah dites dan berjalan normal
 - ⚠️ **Development** — jalan, tapi sebagian server/fitur mungkin belum sempurna, atau butuh akun
-- ❌ **Mati** — situs/backend tidak merespons saat diaudit
+- ❌ **Mati** — situs/backend tidak merespons saat diperiksa
 
 | Plugin | Situs | Status |
 |---|---|---|

@@ -16,8 +16,7 @@ import org.json.JSONObject
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
-// Rebahin ditulis ulang total 2026-12-19: backend lama (IP mentah) mati,
-// plugin kini menunjuk REBAHIN21 (rebahin21.cloud, tema Muvipro WordPress).
+// Plugin Rebahin menunjuk REBAHIN21 (rebahin21.cloud, tema Muvipro WordPress).
 // Katalog situs ditampilkan apa adanya, tanpa penyaringan kategori.
 class Rebahin : MainAPI() {
     override var mainUrl = "https://rebahin21.cloud"
