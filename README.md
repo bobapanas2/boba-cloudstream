@@ -84,7 +84,7 @@ https://raw.githubusercontent.com/bobapanas2/nonton-indo/builds/repo.json
 | <img src="https://www.google.com/s2/favicons?domain=oppadrama.io&sz=16" width="16" height="16"> Oppadrama | oppadrama.io | ⚠️ Development |
 | <img src="https://www.google.com/s2/favicons?domain=pahe.ink&sz=16" width="16" height="16"> Pahe | pahe.ink | ⚠️ Katalog saja (link putar di balik captcha) |
 | <img src="https://www.google.com/s2/favicons?domain=new3.pusatfilm21info.com&sz=16" width="16" height="16"> PusatFilm | new3.pusatfilm21info.com | ✅ Stable |
-| <img src="https://www.google.com/s2/favicons?domain=rebahinstreaming.bar&sz=16" width="16" height="16"> Rebahin | — | ❌ Mati (backend tidak merespons) |
+| <img src="https://www.google.com/s2/favicons?domain=rebahin21.cloud&sz=16" width="16" height="16"> Rebahin | rebahin21.cloud | ⚠️ Development (ditulis ulang ke Rebahin21; kategori anime/dewasa disaring) |
 
 
 

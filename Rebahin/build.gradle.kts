@@ -1,8 +1,9 @@
-version = 2
+version = 3
 cloudstream {
     language = "id"
     authors = listOf("ExtremeBoy")
-    status = 0
-    tvTypes = listOf("Movie", "TvSeries")
-    iconUrl = "https://www.google.com/s2/favicons?domain=http://159.89.250.250&sz=%size%"
+    status = 1
+    tvTypes = listOf("Movie", "TvSeries", "AsianDrama")
+    iconUrl = "https://www.google.com/s2/favicons?domain=rebahin21.cloud&sz=%size%"
+    description = "Film dan series subtitle Indonesia dari Rebahin21"
 }
