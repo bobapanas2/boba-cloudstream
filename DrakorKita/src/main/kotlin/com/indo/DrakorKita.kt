@@ -50,15 +50,38 @@ class DrakorKita : MainAPI() {
      * do about that from here.
      */
     private suspend fun fetchCatalog(url: String): org.jsoup.nodes.Document {
-        val first = runCatching { app.get(url, headers = headers, timeout = 30L).document }
+        val first = runCatching { app.get(url, headers = headers, timeout = 20L).document }
             .getOrNull()
         if (first != null && first.selectFirst("a.poster[href*=/detail/]") != null) {
             return first
         }
         val second = runCatching {
-            app.get(url, headers = desktopHeaders, timeout = 30L).document
+            app.get(url, headers = desktopHeaders, timeout = 20L).document
         }.getOrNull()
-        return second ?: first ?: throw ErrorLoadingException(
+        if (second != null && second.selectFirst("a.poster[href*=/detail/]") != null) {
+            return second
+        }
+        // Situs menjawab tapi tanpa kartu katalog: biasanya halaman
+        // challenge/blokir wilayah untuk jaringan ini. Beri pesan
+        // jelas, bukan baris beranda kosong menggantung.
+        val answered = second ?: first
+        if (answered != null) {
+            val bodyText = answered.body()?.text()?.lowercase().orEmpty()
+            val challenged = listOf(
+                "cloudflare", "checking your browser", "just a moment",
+                "attention required", "access denied", "blocked"
+            ).any { it in bodyText }
+            throw ErrorLoadingException(
+                if (challenged) {
+                    "DrakorKita menolak jaringan ini (verifikasi/blokir wilayah). " +
+                        "Coba jaringan lain."
+                } else {
+                    "Katalog DrakorKita kosong dari situs untuk jaringan ini. " +
+                        "Coba lagi sebentar lagi atau ganti jaringan."
+                }
+            )
+        }
+        throw ErrorLoadingException(
             "Katalog DrakorKita tidak menjawab, coba lagi sebentar lagi"
         )
     }

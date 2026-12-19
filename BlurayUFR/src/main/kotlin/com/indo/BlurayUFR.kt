@@ -431,10 +431,15 @@ class BlurayUFR : MainAPI() {
         return response
     }
 
-    /** [restab title="Eps N"]...[/restab] -> episode number to embed URLs. */
+    /**
+     * [restab title="Eps N"]...[/restab] -> episode number to embed URLs.
+     * Judul tab di situs sering berkutip keriting
+     * (title=&#8221;Eps 1&#8243;), jadi label episode diambil
+     * langsung sesudah title= tanpa menuntut jenis kutip tertentu.
+     */
     private fun parseRestabShortcode(html: String): List<Pair<Int, List<String>>> {
         val pattern = Regex(
-            """\[restab[^\]]*title\s*=\s*["']([^"']*)["'][^\]]*\](.*?)\[/restab\]""",
+            """\[restab[^\]]*?title\s*=\s*[^A-Za-z0-9\]]{0,3}(Eps?(?:isode)?\s*\d+)[^\]]*\](.*?)\[/restab\]""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         )
         val byEpisode = linkedMapOf<Int, MutableList<String>>()
@@ -446,12 +451,14 @@ class BlurayUFR : MainAPI() {
                 .mapNotNull { fixUrlNull(it.groupValues[1]) }
                 .filter {
                     it.startsWith("http") &&
-                        !it.contains("youtube.com") && !it.contains("youtu.be")
+                        !it.contains("youtube.com") && !it.contains("youtu.be") &&
+                        !it.contains("/e/#.html") && !it.endsWith("/v/#")
                 }
                 .toList()
-            if (embeds.isNotEmpty()) {
-                byEpisode.getOrPut(epNum) { mutableListOf() }.addAll(embeds)
-            }
+            // Episode tetap dicatat walau embed tab-nya placeholder
+            // mati dari situs, agar daftar episode lengkap; putar
+            // episode itu gagal dengan pesan jelas, bukan hilang.
+            byEpisode.getOrPut(epNum) { mutableListOf() }.addAll(embeds)
         }
         return byEpisode.entries.sortedBy { it.key }
             .map { it.key to it.value.distinct() }

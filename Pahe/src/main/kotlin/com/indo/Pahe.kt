@@ -268,10 +268,12 @@ class Pahe : MainAPI() {
                 .filter { it.length in 2..50 && it.any { ch -> ch.isLetter() } }
                 .distinct()
         }
+        // Pemeran dulu, sutradara terakhir dengan peran Sutradara,
+        // agar tidak tampil sebagai cast terdepan.
         val actorsData = (
-            directors.map { ActorData(actor = Actor(it, null), roleString = "Sutradara") } +
-                cast.filterNot { it in directors }
-                    .map { ActorData(actor = Actor(it, null)) }
+            cast.filterNot { it in directors }
+                .map { ActorData(actor = Actor(it, null)) } +
+                directors.map { ActorData(actor = Actor(it, null), roleString = "Sutradara") }
             ).distinctBy { it.actor.name }.take(25)
 
         // Trailer YouTube embed bila ada di halaman.

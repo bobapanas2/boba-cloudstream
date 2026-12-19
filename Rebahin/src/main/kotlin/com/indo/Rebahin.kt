@@ -181,7 +181,29 @@ class Rebahin : MainAPI() {
             }
         }
         val kept = bestByKey.values.toSet()
-        return results.filterIndexed { index, _ -> index in kept }
+        val deduped = results.filterIndexed { index, _ -> index in kept }
+        // Urutan situs kadang menaruh hasil yang judulnya tidak
+        // mengandung kata pencarian di atas. Dahulukan judul persis,
+        // lalu judul berawalan kueri, lalu judul mengandung semua
+        // kata kueri; urutan asli dipertahankan di dalam kelompok.
+        fun norm(text: String): String = text.lowercase()
+            .replace(Regex("""[^a-z0-9]+"""), " ").trim()
+        val wanted = norm(query.trim())
+        val wantedWords = wanted.split(" ").filter { it.isNotBlank() }
+        fun rank(item: SearchResponse): Int {
+            val title = norm(item.name)
+            return when {
+                wanted.isBlank() -> 0
+                title == wanted -> 0
+                title.startsWith("$wanted ") -> 1
+                wantedWords.all { word -> title.split(" ").contains(word) } -> 2
+                wanted in title -> 3
+                else -> 4
+            }
+        }
+        return deduped.withIndex()
+            .sortedWith(compareBy({ rank(it.value) }, { it.index }))
+            .map { it.value }
     }
 
     private fun cleanPoster(url: String?): String? {
