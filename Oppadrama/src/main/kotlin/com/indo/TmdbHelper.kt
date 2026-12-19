@@ -96,7 +96,10 @@ object TmdbHelper {
                 response.score = Score.from10(meta.voteAverage)
             }
             if (response.year == null) response.year = meta.year
-            if (response.tags.isNullOrEmpty() && meta.genres.isNotEmpty()) {
+            // Tag genre TMDB adalah utama bila cocok ketat: tag
+            // situs sering tercampur network/negara/nama pemain
+            // judul lain. Ragu (tidak cocok) = tidak menempel.
+            if (meta.genres.isNotEmpty()) {
                 response.tags = meta.genres
             }
             if (response.duration == null) response.duration = meta.duration
@@ -270,16 +273,25 @@ object TmdbHelper {
     }
 
     suspend fun getMetadata(title: String, isMovie: Boolean, year: Int?): TmdbMetadata? {
+        // Musim dari judul situs ("Good Partner Season 2" tahun
+        // 2026): tahun situs adalah tahun musim itu, bukan tahun
+        // tayang pertama series-nya (2024). Tanpa ini pencocokan
+        // tahun gagal total dan metadata tidak pernah menempel.
+        val season = if (isMovie) null else
+            Regex("""(?i)\bseason\s*(\d{1,2})\b""").find(title)
+                ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: Regex("""(?i)\bs(\d{1,2})\s*e\d{1,3}\b""").find(title)
+                    ?.groupValues?.getOrNull(1)?.toIntOrNull()
         val cleanTitle = cleanTitle(title)
         // Judul yang ternormalisasi kosong (hanya tanda baca/simbol)
         // tidak boleh dicocokkan: semua kandidat kosong akan terlihat sama.
         if (cleanTitle.isBlank() || normalize(cleanTitle).isBlank()) return null
-        val cacheKey = "${if (isMovie) "movie" else "tv"}|${normalize(cleanTitle)}|${year ?: 0}"
+        val cacheKey = "${if (isMovie) "movie" else "tv"}|${normalize(cleanTitle)}|${year ?: 0}|s${season ?: 0}"
         cache[cacheKey]?.let { return it }
         if (cacheKey in missCache) return null
 
         val result = try {
-            fetchMetadata(cleanTitle, isMovie, year)
+            fetchMetadata(cleanTitle, isMovie, year, season)
         } catch (_: Exception) {
             // Kegagalan jaringan/parsing bukan bukti tidak ada kandidat:
             // jangan simpan sebagai miss agar percobaan berikutnya bisa
@@ -292,7 +304,12 @@ object TmdbHelper {
         return result
     }
 
-    private suspend fun fetchMetadata(title: String, isMovie: Boolean, year: Int?): TmdbMetadata? {
+    private suspend fun fetchMetadata(
+        title: String,
+        isMovie: Boolean,
+        year: Int?,
+        season: Int? = null
+    ): TmdbMetadata? {
         val type = if (isMovie) "movie" else "tv"
         val wanted = normalize(title)
 
@@ -319,6 +336,52 @@ object TmdbHelper {
                 val noYearResults = JSONObject(noYearResp.text).optJSONArray("results")
                 candidate = pickStrict(noYearResults, wanted, year, isMovie)
                 if (candidate != null) break
+            }
+        }
+        if (candidate == null && !isMovie && season != null && season >= 2 && year != null) {
+            // Judul dasar + musim: kandidat judul-persis yang musim
+            // ke-N-nya tayang pada tahun situs (±1). Tepat satu yang
+            // memenuhi = series itu; lebih dari satu = ragu, jangan
+            // tempel. Contoh: Good Partner S2 2026 -> series 2024
+            // (musim 2 tayang 2026), bukan Good Partner 2016.
+            val searchUrl = "$BASE_URL/search/tv?api_key=$API_KEY" +
+                "&query=${URLEncoder.encode(title, "UTF-8")}&language=en-US"
+            val searchResp = app.get(searchUrl)
+            if (searchResp.code == 200) {
+                val results = JSONObject(searchResp.text).optJSONArray("results")
+                val exact = mutableListOf<JSONObject>()
+                if (results != null) {
+                    for (i in 0 until results.length()) {
+                        val item = results.optJSONObject(i) ?: continue
+                        val names = listOf(
+                            item.optString("name"), item.optString("original_name")
+                        )
+                        if (names.any {
+                                it.isNotBlank() && normalize(it) == wanted
+                            }) exact.add(item)
+                    }
+                }
+                val seasonMatches = mutableListOf<JSONObject>()
+                for (item in exact) {
+                    val id = item.optInt("id", 0)
+                    if (id == 0) continue
+                    val detailResp = runCatching {
+                        app.get("$BASE_URL/tv/$id?api_key=$API_KEY&language=en-US")
+                    }.getOrNull() ?: continue
+                    if (detailResp.code != 200) continue
+                    val seasons = JSONObject(detailResp.text).optJSONArray("seasons")
+                        ?: continue
+                    var hit = false
+                    for (i in 0 until seasons.length()) {
+                        val sObj = seasons.optJSONObject(i) ?: continue
+                        if (sObj.optInt("season_number", -1) != season) continue
+                        val airYear = sObj.optString("air_date")
+                            .take(4).toIntOrNull() ?: continue
+                        if (kotlin.math.abs(airYear - year) <= 1) hit = true
+                    }
+                    if (hit) seasonMatches.add(item)
+                }
+                if (seasonMatches.size == 1) candidate = seasonMatches[0]
             }
         }
         val first = candidate ?: return null

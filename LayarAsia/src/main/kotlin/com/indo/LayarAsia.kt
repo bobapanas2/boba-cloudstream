@@ -409,7 +409,16 @@ class LayarAsia : MainAPI() {
         val year = Regex("""\b(19\d{2}|20\d{2})\b""").find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
             ?: Regex("""\b(19\d{2}|20\d{2})\b""").find(doc.select(".spe, .info-content").text())?.groupValues?.getOrNull(1)?.toIntOrNull()
 
-        val tags = doc.select(".genxed a, a[rel='tag'], .genre a").map { it.text().trim() }.filter { it.isNotBlank() }
+        // Hanya tautan genre yang jadi tag. Blok .genxed situs juga
+        // memuat network/negara/nama pemain (kadang milik judul
+        // lain) yang tampil sebagai tag ngaco tanpa foto.
+        val tags = doc.select(".genxed a, a[rel='tag'], .genre a")
+            .filter { a ->
+                val href = a.attr("href").lowercase()
+                href.contains("/genre") || href.contains("genre=") ||
+                    href.contains("/genres/")
+            }
+            .map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
 
         val epElements = doc.select(".eplister li a, .episodelst li a, ul.clstyle li a")
 

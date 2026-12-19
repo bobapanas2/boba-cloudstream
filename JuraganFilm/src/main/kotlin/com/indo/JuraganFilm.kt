@@ -527,18 +527,6 @@ class JuraganFilm : MainAPI() {
             callback(link)
         }
 
-        // Direct MP4/HLS di halaman detail (generasi situs lama memakai
-        // tautan langsung / scroll.web.id / halaman /file/?id=) diambil
-        // apa adanya tanpa pemutar.
-        if (emitDirectLinks(doc.html(), data, counting)) return true
-        val filePages = Regex("""href="([^"]*(?:/file/\?id=|action=download)[^"]*)"""")
-            .findAll(doc.html()).mapNotNull { fixUrlNull(it.groupValues[1].replace("&amp;", "&")) }
-            .distinct().take(5)
-        for (filePage in filePages) {
-            val fileHtml = runCatching { fetchRespStable(filePage, headers).text }.getOrNull() ?: continue
-            if (emitDirectLinks(fileHtml, filePage, counting)) return true
-        }
-
         val embedUrls = doc.select("iframe[src], iframe[data-src]")
             .mapNotNull { fixUrlNull(it.attr("src").ifBlank { it.attr("data-src") }) }
             .filter { !it.contains("youtube.com") && !it.contains("youtu.be") }
@@ -546,6 +534,23 @@ class JuraganFilm : MainAPI() {
             // membuat konfigurasi gagal dibuka dan token/stream 403.
             .map { it.replace("www.icefile.web.id", "icefile.web.id") }
             .distinct()
+        if (embedUrls.none { it.contains("icefile.web.id") }) {
+            // Direct MP4/HLS hanya cadangan generasi situs lama.
+            // Bila pemutar icefile ada, tautan langsung di HTML
+            // (iklan/trailer) tidak boleh menang: link-nya ketemu
+            // tapi player menjawab HTTP buruk.
+            // Direct MP4/HLS di halaman detail (generasi situs lama memakai
+            // tautan langsung / scroll.web.id / halaman /file/?id=) diambil
+            // apa adanya tanpa pemutar.
+            if (emitDirectLinks(doc.html(), data, counting)) return true
+            val filePages = Regex("""href="([^"]*(?:/file/\?id=|action=download)[^"]*)"""")
+                .findAll(doc.html()).mapNotNull { fixUrlNull(it.groupValues[1].replace("&amp;", "&")) }
+                .distinct().take(5)
+            for (filePage in filePages) {
+                val fileHtml = runCatching { fetchRespStable(filePage, headers).text }.getOrNull() ?: continue
+                if (emitDirectLinks(fileHtml, filePage, counting)) return true
+            }
+        }
         if (embedUrls.isEmpty()) {
             throw ErrorLoadingException("Tidak ada pemutar di halaman Juragan Film ini.")
         }
@@ -891,10 +896,18 @@ class JuraganFilm : MainAPI() {
                     ) {
                         this.quality = quality
                         this.referer = embedUrl
+                        // Server menolak UA okhttp dan Referer host
+                        // www; player wajib menerima UA browser +
+                        // Referer embed telanjang persis. Kunci
+                        // header ditulis dua casing agar jalur
+                        // player mana pun (Cronet/OkHttp) membacanya.
                         this.headers = mapOf(
                             "Referer" to embedUrl,
+                            "referer" to embedUrl,
                             "Origin" to origin,
-                            "User-Agent" to (headers["user-agent"] ?: "")
+                            "User-Agent" to (headers["user-agent"] ?: ""),
+                            "user-agent" to (headers["user-agent"] ?: ""),
+                            "Accept" to "*/*"
                         )
                     }
                 )
@@ -912,11 +925,33 @@ class JuraganFilm : MainAPI() {
             q == Qualities.P480.value -> 3
             else -> 5
         }
-        // Semua kualitas berbagi URL sumber yang sama; kirim satu
-        // link terbaik saja, bukan duplikat berlabel beda.
-        parsed.sortedWith(
-            compareBy<Triple<Int, Boolean, ExtractorLink>> { rank(it.first, it.second) }
-        ).distinctBy { it.third.url.substringBefore("?") }
-            .forEach { callback(it.third) }
+        // Kirim SATU link video valid saja (720p dulu, bukan
+        // Original/audio): daftar banyak kualitas membuat player
+        // memilih sendiri dan bisa jatuh ke sumber yang ditolak.
+        val best = parsed
+            .filter { !it.second || parsed.all { p -> p.second } }
+            .sortedWith(
+                compareBy<Triple<Int, Boolean, ExtractorLink>> { rank(it.first, it.second) }
+            )
+            .distinctBy { it.third.url.substringBefore("?") }
+            .firstOrNull()
+            ?: throw ErrorLoadingException("Sumber video pemutar kosong.")
+        // Buktikan stream menjawab range dengan header persis yang
+        // dikirim ke player sebelum link diterbitkan; gagal di
+        // sini memicu capture WebView sebagai cadangan, bukan
+        // popup HTTP buruk di player.
+        val probe = runCatching {
+            app.get(
+                best.third.url,
+                headers = best.third.headers + ("Range" to "bytes=0-1023"),
+                timeout = 15L
+            )
+        }.getOrNull()
+        if (probe == null || probe.code !in listOf(200, 206)) {
+            throw ErrorLoadingException(
+                "Stream pemutar menolak header player (HTTP ${probe?.code ?: 0})."
+            )
+        }
+        callback(best.third)
     }
 }
