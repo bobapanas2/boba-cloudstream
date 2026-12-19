@@ -15,7 +15,7 @@
   <text x="362" y="214" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="34" fill="#d8d8dc">Film · Series · Drama — subtitle Indonesia</text>
   <g font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="25" font-weight="700">
     <rect x="362" y="246" width="196" height="46" rx="23" fill="#f5c518"/>
-    <text x="460" y="278" text-anchor="middle" fill="#0d0d0f">Tanpa anime</text>
+    <text x="460" y="278" text-anchor="middle" fill="#0d0d0f">Tanpa saringan</text>
     <rect x="576" y="246" width="238" height="46" rx="23" fill="none" stroke="#f5c518" stroke-width="3"/>
     <text x="695" y="278" text-anchor="middle" fill="#f5c518">Metadata TMDB</text>
     <rect x="832" y="246" width="262" height="46" rx="23" fill="none" stroke="#3a3a41" stroke-width="3"/>

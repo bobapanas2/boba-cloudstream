@@ -26,13 +26,13 @@
 
 <img src=".github/assets/logo.svg" alt="Logo Nonton Indo" width="96" align="right">
 
-**Nonton Indo** adalah kumpulan plugin [CloudStream 3](https://github.com/recloudstream/cloudstream) untuk menonton **film, series, dan drama subtitle Indonesia** langsung dari Android. Fork ini sengaja dipangkas dan dirawat dengan fokus yang jelas: sumber film dan drama saja, metadata yang rapi, dan domain yang diikuti kalau situsnya pindah.
+**Nonton Indo** adalah kumpulan plugin [CloudStream 3](https://github.com/recloudstream/cloudstream) untuk menonton **film, series, dan drama subtitle Indonesia** langsung dari Android. Fork ini dirawat dengan fokus yang jelas: plugin khusus anime/dewasa tidak disediakan, tapi katalog tiap sumber ditampilkan apa adanya seperti situs asalnya — tanpa penyaringan kategori. Metadata dirapikan dan domain diikuti kalau situsnya pindah.
 
 ## Kenapa fork ini beda
 
 | | Fork ini |
 |---|---|
-| Isi | Film, series, dan drama subtitle Indonesia saja — **tanpa anime, tanpa konten dewasa** |
+| Isi | Fokus film, series, dan drama subtitle Indonesia; tidak ada plugin khusus anime/dewasa, dan katalog tiap sumber ditampilkan **apa adanya tanpa penyaringan** |
 | Metadata | Dilengkapi TMDB: poster, backdrop, sinopsis Bahasa Indonesia, rating, tahun, genre, pemeran, sutradara, dan trailer, dengan pencocokan judul + tahun yang ketat supaya film tidak tertukar |
 | Perawatan | Domain situs dipantau; kalau situs pindah domain, plugin dipindah mengikuti. Status tiap sumber ditulis jujur di tabel di bawah |
 | Update | Plugin diperbarui otomatis dari repository ini setiap ada versi baru |
@@ -72,7 +72,7 @@ Status ditulis apa adanya dari hasil audit terakhir, bukan sekadar klaim:
 | <img src="https://www.google.com/s2/favicons?domain=oppadrama.io&sz=16" width="16" height="16"> Oppadrama | oppadrama.io | ⚠️ Development |
 | <img src="https://www.google.com/s2/favicons?domain=pahe.ink&sz=16" width="16" height="16"> Pahe | pahe.ink | ⚠️ Katalog saja (link putar di balik captcha) |
 | <img src="https://www.google.com/s2/favicons?domain=new3.pusatfilm21info.com&sz=16" width="16" height="16"> PusatFilm | new3.pusatfilm21info.com | ✅ Stable |
-| <img src="https://www.google.com/s2/favicons?domain=rebahin21.cloud&sz=16" width="16" height="16"> Rebahin | rebahin21.cloud | ⚠️ Development (ditulis ulang ke Rebahin21; kategori anime/dewasa disaring) |
+| <img src="https://www.google.com/s2/favicons?domain=rebahin21.cloud&sz=16" width="16" height="16"> Rebahin | rebahin21.cloud | ⚠️ Development (ditulis ulang ke Rebahin21; katalog apa adanya) |
 
 Menemukan sumber yang mati atau pindah domain? [Laporkan di Issues](https://github.com/bobapanas2/nonton-indo/issues) — sebutkan nama plugin dan judul yang gagal diputar.
 
@@ -103,7 +103,7 @@ Kontribusi diterima, terutama laporan domain pindah dan perbaikan sumber mati:
 2. Commit perubahanmu dengan pesan yang jelas
 3. Push, lalu buat Pull Request
 
-Plugin baru: buat folder di root, isi `build.gradle.kts`, class provider turunan `MainAPI()`, dan class plugin turunan `Plugin()` — contohnya lihat plugin yang sudah ada. Sumber anime/dewasa tidak diterima di fork ini, sesuai fokusnya.
+Plugin baru: buat folder di root, isi `build.gradle.kts`, class provider turunan `MainAPI()`, dan class plugin turunan `Plugin()` — contohnya lihat plugin yang sudah ada. Katalog sumber ditampilkan apa adanya seperti situs asalnya.
 
 ## Disclaimer
 

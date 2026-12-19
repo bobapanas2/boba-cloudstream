@@ -18,14 +18,14 @@ import org.jsoup.nodes.Element
 
 // Rebahin ditulis ulang total 2026-12-19: backend lama (IP mentah) mati,
 // plugin kini menunjuk REBAHIN21 (rebahin21.cloud, tema Muvipro WordPress).
-// Kategori anime/dewasa situs ini sengaja disaring keluar dari semua daftar.
+// Katalog situs ditampilkan apa adanya, tanpa penyaringan kategori.
 class Rebahin : MainAPI() {
     override var mainUrl = "https://rebahin21.cloud"
     override var name = "Rebahin"
     override val hasMainPage = true
     override var lang = "id"
     override val hasDownloadSupport = true
-    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.AsianDrama)
+    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.AsianDrama, TvType.Anime, TvType.NSFW)
 
     private val headers
         get() = mapOf(
@@ -36,17 +36,20 @@ class Rebahin : MainAPI() {
 
     private val cfKiller = CloudflareKiller()
 
-    private val blockedCategories = setOf(
-        "anime", "donghua", "hentai", "bokep-indo", "jav-sub-indo", "semi", "vivamax"
-    )
-
     override val mainPage = mainPageOf(
         "" to "Upload Terbaru",
         "category/movie/" to "Film",
         "category/serial-tv/" to "Serial TV",
         "category/box-office/" to "Box Office",
         "category/indonesia/" to "Film Indonesia",
-        "country/korea/" to "Drama Korea"
+        "country/korea/" to "Drama Korea",
+        "category/anime/" to "Anime",
+        "category/donghua/" to "Donghua",
+        "category/semi/" to "Semi",
+        "category/vivamax/" to "Vivamax",
+        "category/bokep-indo/" to "Bokep Indo",
+        "category/jav-sub-indo/" to "JAV Sub Indo",
+        "category/hentai/" to "Hentai"
     )
 
     private fun pageUrl(data: String, page: Int): String {
@@ -85,13 +88,7 @@ class Rebahin : MainAPI() {
         return cleanPoster(fixUrlNull(src))
     }
 
-    private fun Element.categorySlugs(): List<String> =
-        select("a[href*='/category/']").mapNotNull {
-            Regex("""/category/([^/]+)/""").find(it.attr("href"))?.groupValues?.getOrNull(1)?.lowercase()
-        }
-
     private fun toSearchResponse(element: Element): SearchResponse? {
-        if (element.categorySlugs().any { it in blockedCategories }) return null
         val linkEl = element.selectFirst("h2.entry-title a, .entry-title a, .content-thumbnail a") ?: return null
         val href = fixUrlNull(linkEl.attr("href")) ?: return null
         if (!href.startsWith(mainUrl)) return null
@@ -160,7 +157,7 @@ class Rebahin : MainAPI() {
         val year = metaLine("Tahun")?.let { Regex("""(\d{4})""").find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
             ?: Regex("""\((\d{4})\)""").find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
         val tags = metaLine("Genre")?.split(",")?.map { it.trim() }
-            ?.filter { it.isNotBlank() && it.lowercase() !in blockedCategories }
+            ?.filter { it.isNotBlank() }
             ?.distinct()
             ?: doc.select(".gmr-moviedata a[href*='/category/']")
                 .map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
