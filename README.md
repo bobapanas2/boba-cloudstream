@@ -63,7 +63,7 @@ Status ditulis apa adanya dari hasil audit terakhir, bukan sekadar klaim:
 |---|---|---|
 | <img src="https://www.google.com/s2/favicons?domain=arrowtv.net&sz=16" width="16" height="16"> ArrowTV | arrowtv.net | ⚠️ Development |
 | <img src="https://www.google.com/s2/favicons?domain=blurayufr.site&sz=16" width="16" height="16"> BlurayUFR | blurayufr.site | ✅ Stable |
-| <img src="https://www.google.com/s2/favicons?domain=gfymultimedx.online&sz=16" width="16" height="16"> GfyMultimedx | gfymultimedx.online | ⚠️ Butuh Akun OTP |
+| <img src="https://www.google.com/s2/favicons?domain=gfymultimedx.online&sz=16" width="16" height="16"> GfyMultimedx | gfymultimedx.online | ⚠️ Login OTP email dari pengaturan plugin (⚙) |
 | <img src="https://www.google.com/s2/favicons?domain=z4.idlixku.com&sz=16" width="16" height="16"> Idlix | z4.idlixku.com | ⚠️ Development |
 | <img src="https://www.google.com/s2/favicons?domain=server-2.layar.asia&sz=16" width="16" height="16"> LayarAsia | server-2.layar.asia | ⚠️ Development |
 | <img src="https://www.google.com/s2/favicons?domain=tv1.nontondrama.vip&sz=16" width="16" height="16"> LK21 | tv1.nontondrama.vip / tv13.lk21official.cc | ⚠️ Development |
@@ -76,6 +76,8 @@ Status ditulis apa adanya dari hasil audit terakhir, bukan sekadar klaim:
 
 Menemukan sumber yang mati atau pindah domain? [Laporkan di Issues](https://github.com/bobapanas2/nonton-indo/issues) — sebutkan nama plugin dan judul yang gagal diputar.
 
+
+> **GfyMultimedx:** katalog terbuka tanpa akun, detail/putar wajib login kode OTP email. Login dari CloudStream: Extensions > GfyMultimedx > tombol pengaturan (⚙) > masukkan email > Kirim kode OTP > masukkan 6 angka dari email > Verifikasi & masuk. Sesi tersimpan di perangkat; keluar/ganti akun dari dialog yang sama.
 ## Cara Build
 
 Butuh JDK 17+ dan Android SDK.

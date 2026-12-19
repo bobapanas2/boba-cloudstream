@@ -8,5 +8,7 @@ import com.lagradost.cloudstream3.plugins.Plugin
 class GfyMultimedxPlugin : Plugin() {
     override fun load(context: Context) {
         registerMainAPI(GfyMultimedx())
+        // Tombol pengaturan (⚙) di daftar ekstensi membuka login OTP.
+        openSettings = { ctx -> GfyAuth.showSettings(ctx) }
     }
 }

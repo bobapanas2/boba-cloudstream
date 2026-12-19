@@ -25,18 +25,26 @@ class GfyMultimedx : MainAPI() {
     )
 
     private fun getAuthHeaders(): Map<String, String> {
-        val cookie = com.lagradost.cloudstream3.CommonActivity.activity?.let { ctx ->
-            try {
-                ctx.getSharedPreferences("nonton_indo_prefs", android.content.Context.MODE_PRIVATE)
-                    .getString("gfy_session_cookie", null)
-            } catch (_: Exception) {
-                null
-            }
-        }
+        val cookie = GfyAuth.sessionCookie(
+            com.lagradost.cloudstream3.CommonActivity.activity
+        )
         return if (!cookie.isNullOrBlank()) {
             headers + mapOf("Cookie" to cookie)
         } else {
             headers
+        }
+    }
+
+    private fun loginRequiredMessage(hadSession: Boolean): String {
+        val ctx = com.lagradost.cloudstream3.CommonActivity.activity
+        return if (hadSession) {
+            GfyAuth.clearSession(ctx)
+            "Sesi login GfyMultimedx sudah kedaluwarsa. Login ulang lewat " +
+                "Extensions > GfyMultimedx > tombol pengaturan (⚙), lalu minta kode OTP baru."
+        } else {
+            "GfyMultimedx mewajibkan login kode OTP email untuk membuka film/episode. " +
+                "Login lewat Extensions > GfyMultimedx > tombol pengaturan (⚙): " +
+                "masukkan email, minta kode, lalu masukkan 6 angkanya."
         }
     }
 
@@ -173,8 +181,13 @@ class GfyMultimedx : MainAPI() {
             doc.title().contains("Akun", ignoreCase = true) ||
             doc.location().contains("/akun/masuk")
         ) {
-            throw ErrorLoadingException("GfyMultimedx sekarang mewajibkan login akun (Email OTP) oleh pemilik web untuk membuka film/episode.")
+            throw ErrorLoadingException(
+                loginRequiredMessage(reqHeaders.containsKey("Cookie"))
+            )
         }
+        GfyAuth.mergeSessionCookies(
+            com.lagradost.cloudstream3.CommonActivity.activity, resp.cookies
+        )
 
         val rawTitle = doc.selectFirst("h1")?.text()?.trim()
             ?: doc.selectFirst("meta[property='og:title']")?.attr("content")?.trim()
@@ -275,8 +288,13 @@ class GfyMultimedx : MainAPI() {
             doc.title().contains("Akun", ignoreCase = true) ||
             pageResp.url.contains("/akun/masuk")
         ) {
-            throw ErrorLoadingException("GfyMultimedx sekarang mewajibkan login akun (Email OTP) oleh pemilik web untuk memutar video.")
+            throw ErrorLoadingException(
+                loginRequiredMessage(reqHeaders.containsKey("Cookie"))
+            )
         }
+        GfyAuth.mergeSessionCookies(
+            com.lagradost.cloudstream3.CommonActivity.activity, pageResp.cookies
+        )
 
         // 1. Extract subtitles from <track>
         doc.select("track[kind='subtitles'], track[src]").forEach { track ->
@@ -307,7 +325,9 @@ class GfyMultimedx : MainAPI() {
                         "Referer" to data,
                         "Origin" to mainUrl
                     ),
-                    cookies = pageResp.cookies
+                    cookies = GfyAuth.sessionCookieMap(
+                        com.lagradost.cloudstream3.CommonActivity.activity
+                    ) + pageResp.cookies
                 ).text
 
                 val json = JSONObject(postResp)
