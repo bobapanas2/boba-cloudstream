@@ -26,6 +26,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -46,6 +48,7 @@ import org.json.JSONObject
  * addon itself is a public API for clients, so it is asked directly, by IMDb id.
  */
 class ArrowTV(private val appContext: Context) : TmdbProvider() {
+    private val subtitleMutex = Mutex()
     override var name = "ArrowTV"
     override var mainUrl = "https://arrowtv.net"
     override var lang = "en"
@@ -182,7 +185,7 @@ class ArrowTV(private val appContext: Context) : TmdbProvider() {
                 }
                 if (!url.isNullOrBlank() && url.startsWith("http")) {
                     // OpenSubtitles runs in parallel; keep callback calls serialized.
-                    synchronized(subtitleCallback) {
+                    subtitleMutex.withLock {
                         subtitleCallback(newSubtitleFile(lang?.let { languageName(it) } ?: "Subtitle", url))
                     }
                 }
@@ -224,7 +227,7 @@ class ArrowTV(private val appContext: Context) : TmdbProvider() {
             .sortedBy { it.first }
             .distinctBy { it.second }
             .forEach { (language, url) ->
-                synchronized(subtitleCallback) { subtitleCallback(newSubtitleFile(language, url)) }
+                subtitleMutex.withLock { subtitleCallback(newSubtitleFile(language, url)) }
             }
         Log.d(TAG, "subtitles: ${subs.size} for $path")
     }
