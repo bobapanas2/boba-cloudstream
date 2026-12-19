@@ -25,10 +25,6 @@
 4. Repository **Boba CloudStream** akan muncul di daftar Extensions. Buka repository tersebut, lalu unduh plugin situs yang diinginkan.
 5. Untuk memperbarui plugin, buka kembali **Extensions** dan jalankan pembaruan dari repository Boba CloudStream.
 
-> **Catatan:**
-> - **LayarAsia** — bila beranda gelap, buka pengaturan plugin (⚙) dan centang verifikasi Cloudflare sekali, lalu simpan.
-> - **GfyMultimedx** — detail dan putar wajib login; login dilakukan lewat pengaturan plugin (⚙) di halaman situsnya.
-> - **Pahe** — katalog saja, link putar berada di balik captcha.
 
 ## Daftar Situs
 
