@@ -89,9 +89,11 @@ class Idlix : MainAPI() {
             app.get("https://$backup/", allowRedirects = false, timeout = 5L).okhttpResponse.header("Location")
         }.onFailure { Log.d(TAG, "backup $backup failed: $it") }.getOrNull()
         val target = location?.toHttpUrlOrNull()
-        val toBackup = target != null && BACKUP_HOSTS.any { target.host == it || target.host.endsWith(".$it") }
-        if (target == null || toBackup) {
-            Log.d(TAG, "backup $backup gave no redirect to a mirror")
+        // Only ever follow a redirect to an *.idlixku.com mirror.
+        val whitelisted = target != null && target.scheme == "https" &&
+            (target.host == "idlixku.com" || target.host.endsWith(".idlixku.com"))
+        if (!whitelisted) {
+            Log.d(TAG, "backup $backup gave no redirect to a whitelisted mirror")
             return null
         }
         return target
@@ -99,15 +101,23 @@ class Idlix : MainAPI() {
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         ensureMainUrl()
+        // A Cloudflare 403 (or any failure) answers empty, not a crash.
         val sections = listOfNotNull(
             getApiSection("Movies", page, "api/movies"),
             getApiSection("TV Series", page, "api/series"),
         )
-        return newHomePageResponse(sections)
+        val hasNext = sections.any { it.list.size >= 24 }
+        return newHomePageResponse(sections, hasNext = hasNext)
     }
 
     private suspend fun getApiSection(name: String, page: Int, apiPath: String): HomePageList? {
-        val resp = app.get("$mainUrl/$apiPath?page=$page&limit=24", headers = apiHeaders, interceptor = cfKiller)
+        val resp = runCatching {
+            app.get("$mainUrl/$apiPath?page=$page&limit=24", headers = apiHeaders, interceptor = cfKiller)
+        }.getOrNull() ?: return null
+        if (resp.code !in 200..299) {
+            Log.d(TAG, "section $apiPath answered ${resp.code}")
+            return null
+        }
         val text = resp.text
         val data = try { JSONObject(text).optJSONArray("data") } catch (e: Exception) { return null }
         if (data == null) return null
@@ -143,7 +153,13 @@ class Idlix : MainAPI() {
     override suspend fun search(query: String): List<SearchResponse> {
         ensureMainUrl()
         val q = URLEncoder.encode(query, "UTF-8")
-        val resp = app.get("$mainUrl/api/search?q=$q", headers = apiHeaders, interceptor = cfKiller)
+        val resp = runCatching {
+            app.get("$mainUrl/api/search?q=$q", headers = apiHeaders, interceptor = cfKiller)
+        }.getOrNull() ?: return emptyList()
+        if (resp.code !in 200..299) {
+            Log.d(TAG, "search answered ${resp.code}")
+            return emptyList()
+        }
         val text = resp.text
         val data = try { JSONObject(text).optJSONArray("results") } catch (e: Exception) { return emptyList() }
         if (data == null) return emptyList()
@@ -376,9 +392,10 @@ class Idlix : MainAPI() {
         val raw = resp.text
         val html = raw.replace("\\\"", "\"")
 
-        val title = Regex("\"og:title\",\"content\":\"([^\"]+)\"").find(html)?.groupValues?.getOrNull(1)
+        val rawHtmlTitle = Regex("\"og:title\",\"content\":\"([^\"]+)\"").find(html)?.groupValues?.getOrNull(1)
             ?: Regex("<title>([^<]+)</title>").find(html)?.groupValues?.getOrNull(1)
             ?: throw ErrorLoadingException("Title not found")
+        val title = cleanHtmlTitle(rawHtmlTitle)
 
         val poster = Regex("\"og:image\",\"content\":\"([^\"]+)\"").find(html)?.groupValues?.getOrNull(1)
             ?.ifBlank { null }
@@ -386,7 +403,7 @@ class Idlix : MainAPI() {
         val description = Regex("\"og:description\",\"content\":\"([^\"]+)\"").find(html)?.groupValues?.getOrNull(1)
             ?.ifBlank { null }
 
-        val year = Regex("\\b(19\\d{2}|20\\d{2})\\b").find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val year = Regex("\\b(19\\d{2}|20\\d{2})\\b").find(rawHtmlTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
             ?: Regex("\"releaseDate\":\"(\\d{4})").find(html)?.groupValues?.getOrNull(1)?.toIntOrNull()
             ?: Regex("\"firstAirDate\":\"(\\d{4})").find(html)?.groupValues?.getOrNull(1)?.toIntOrNull()
 
@@ -410,7 +427,10 @@ class Idlix : MainAPI() {
                     })
                 }
             }
-            newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodeUrls) {
+            val distinctEpisodes = episodeUrls
+                .distinctBy { "${it.season}-${it.episode}" }
+                .sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 }))
+            newTvSeriesLoadResponse(title, url, TvType.TvSeries, distinctEpisodes) {
                 posterUrl = poster; plot = description; this.tags = tags; this.year = year; this.score = score
             }
         } else {
@@ -433,7 +453,11 @@ class Idlix : MainAPI() {
         if (tryLoadFromWebView(data, subtitleCallback, callback)) return true
 
         var found = false
-        val resp = app.get(onMainDomain(data.substringBefore("#")), interceptor = cfKiller)
+        val resp = runCatching {
+            app.get(onMainDomain(data.substringBefore("#")), interceptor = cfKiller)
+        }.getOrNull() ?: throw ErrorLoadingException(
+            "Stream Idlix tidak tersedia saat ini, coba lagi sebentar lagi"
+        )
         val raw = resp.text
         val html = raw.replace("\\\"", "\"")
 
@@ -443,26 +467,73 @@ class Idlix : MainAPI() {
             Regex("""playerSources":\[([^\]]+)\]"""),
         )
 
+        val seenUrls = mutableSetOf<String>()
+        fun emitFallback(url: String, qualityLabel: String?) {
+            if (!seenUrls.add(url)) return
+            val quality = if (qualityLabel != null) {
+                parseQuality(qualityLabel)
+            } else {
+                parseQuality(
+                    Regex("""(2160|1440|1080|720|480|360)p""").find(url)
+                        ?.groupValues?.getOrNull(1) ?: ""
+                )
+            }
+            val label = if (quality == Qualities.Unknown.value) {
+                "Idlix"
+            } else {
+                "Idlix ${quality}p"
+            }
+            callback(
+                newExtractorLink(
+                    "Idlix", label, url,
+                    type = if (url.contains(".m3u8")) {
+                        ExtractorLinkType.M3U8
+                    } else {
+                        ExtractorLinkType.VIDEO
+                    }
+                ) {
+                    this.quality = quality
+                    this.referer = "$mainUrl/"
+                }
+            )
+            found = true
+        }
         for (pattern in sources) {
             val match = pattern.find(html) ?: continue
             val content = match.groupValues[1]
-            Regex("""https?://[^\s"',]+\.(?:m3u8|mp4)[^\s"',]*""").findAll(content).forEach { m ->
-                callback(newExtractorLink("Idlix", "Idlix", m.value) {
-                    this.referer = "$mainUrl/"
-                })
-                found = true
-            }
-            Regex("""playbackUrl":"([^"]+)""").findAll(content).forEach { m ->
-                val quality = Regex("""quality":"([^"]+)""").find(content)?.groupValues?.getOrNull(1) ?: "FHD"
-                callback(newExtractorLink("Idlix", "Idlix - $quality", m.groupValues[1]) {
-                    this.quality = parseQuality(quality)
-                    this.referer = "$mainUrl/"
-                })
-                found = true
-            }
+            Regex("""https?://[^\s"',]+\.(?:m3u8|mp4)[^\s"',]*""")
+                .findAll(content).forEach { m -> emitFallback(m.value, null) }
+            // Quality belongs to its own object, not the whole block.
+            Regex("""\{[^{}]*"playbackUrl"\s*:\s*"([^"]+)"[^{}]*\}""")
+                .findAll(content).forEach { m ->
+                    val quality = Regex("""quality":"([^"]+)""")
+                        .find(m.value)?.groupValues?.getOrNull(1)
+                    emitFallback(m.groupValues[1], quality)
+                }
+            Regex("""playbackUrl":"([^"]+)""").findAll(content)
+                .forEach { m -> emitFallback(m.groupValues[1], null) }
         }
 
+        if (!found) {
+            throw ErrorLoadingException(
+                "Stream Idlix tidak tersedia saat ini, coba lagi sebentar lagi"
+            )
+        }
         return found
+    }
+
+    /** "Nonton Film X (2024) Subtitle Indonesia | Idlix" -> "X". */
+    private fun cleanHtmlTitle(raw: String): String {
+        var title = raw.trim()
+            .substringBefore(" | ")
+            .replace(Regex("""(?i)^nonton\s+(?:film|series|serial|drama)\s+"""), "")
+            .replace(Regex("""(?i)\s+subtitle\s+indonesia.*$"""), "")
+            .replace(Regex("""(?i)\s+sub\s+indo.*$"""), "")
+            .replace(Regex("""\s*\(\d{4}\)\s*$"""), "")
+            .trim(' ', '-', '|', ':')
+            .trim()
+        if (title.isBlank()) title = raw.trim()
+        return title
     }
 
     private suspend fun tryLoadFromApi(
@@ -670,7 +741,7 @@ class Idlix : MainAPI() {
                         val subUrl = if (path.startsWith("http")) path else fixUrl(path)
                         subtitleCallback(newSubtitleFile(lang, subUrl))
                     }
-                    val maxHeight = claimJson.optInt("maxHeight", 720)
+                    val maxHeight = claimJson.optInt("maxHeight", 0)
                     registerSession(streamUrl, claimJson, apiHeaders["User-Agent"], null)
                     emitStream(streamUrl, maxHeight, apiHeaders["User-Agent"], callback)
                     return true
@@ -678,7 +749,7 @@ class Idlix : MainAPI() {
             }
 
             if (initialMaster.isNotBlank()) {
-                val maxHeight = claimJson.optInt("maxHeight", 720)
+                val maxHeight = claimJson.optInt("maxHeight", 0)
                 registerSession(initialMaster, claimJson, apiHeaders["User-Agent"], null)
                 emitStream(initialMaster, maxHeight, apiHeaders["User-Agent"], callback)
                 return true
@@ -729,7 +800,7 @@ class Idlix : MainAPI() {
                         Log.d(TAG, "player state: $status")
                     }
                 },
-                timeout = 90_000L
+                timeout = 45_000L
             )
             Log.d(TAG, "webview start: $pageUrl")
             val (request, _) = resolver.resolveUsingWebView(
@@ -758,7 +829,7 @@ class Idlix : MainAPI() {
             val cookie = runCatching { CookieManager.getInstance().getCookie(mainUrl) }.getOrNull()
             registerSession(streamUrl, session, userAgent, cookie)
             session?.optJSONArray("subtitles")?.let { emitSubtitles(it, userAgent, subtitleCallback) }
-            emitStream(streamUrl, 720, userAgent, callback)
+            emitStream(streamUrl, session?.optInt("maxHeight", 0) ?: 0, userAgent, callback)
             true
         } catch (e: Exception) {
             Log.d(TAG, "webview failed: $e")
@@ -1005,11 +1076,13 @@ class Idlix : MainAPI() {
 
     private fun parseQuality(q: String): Int {
         return when {
-            q.contains("4K", true) || q.contains("2160", true) -> 4
-            q.contains("1080", true) -> 3
-            q.contains("720", true) -> 2
-            q.contains("480", true) || q.contains("360", true) -> 1
-            else -> 3
+            q.contains("4K", true) || q.contains("2160", true) -> Qualities.P2160.value
+            q.contains("1440", true) -> Qualities.P1440.value
+            q.contains("1080", true) || q.contains("FHD", true) -> Qualities.P1080.value
+            q.contains("720", true) || q.contains("HD", true) -> Qualities.P720.value
+            q.contains("480", true) -> Qualities.P480.value
+            q.contains("360", true) -> Qualities.P360.value
+            else -> Qualities.Unknown.value
         }
     }
 
