@@ -13,8 +13,7 @@ import org.json.JSONObject
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.Jsoup
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.delay
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.IvParameterSpec
@@ -39,13 +38,6 @@ class LayarAsia : MainAPI() {
         "Accept-Language" to "id-ID,id;q=0.9,en;q=0.8"
     )
 
-    // CloudflareKiller tidak aman untuk permintaan paralel ke host yang
-    // sama (seksi beranda dimuat bersamaan dan bisa saling mengunci
-    // sampai skeleton tidak pernah terisi), jadi jalur killer selalu
-    // diserialkan. Jalur biasa dicoba dulu: bila tidak ada challenge,
-    // WebView tidak perlu dibuka sama sekali.
-    private val cfMutex = Mutex()
-
     private fun isChallenge(html: String): Boolean {
         val lower = html.lowercase()
         return lower.contains("just a moment") ||
@@ -58,58 +50,59 @@ class LayarAsia : MainAPI() {
         Regex("""https?://([^/]+)""").find(url)?.groupValues?.getOrNull(1)
             ?.lowercase().orEmpty()
 
-    // Cookie clearance hanya relevan untuk host yang sama; ceknya
-    // per-host, bukan global. Domain embed selalu jalur biasa langsung.
-    private fun hasClearanceFor(url: String): Boolean {
-        val host = hostOf(url)
-        if (host.isBlank()) return false
-        return cfKiller.savedCookies[host]?.isNotEmpty() == true
+    // Pola yang terbukti di plugin lain repo ini (Ngefilm stabil):
+    // langsung lewat CloudflareKiller, tanpa jalur biasa dulu dan
+    // tanpa serialisasi mutex. Jalur biasa dulu + mutex membuat enam
+    // seksi beranda antre satu-satu, masing-masing menunggu timeout,
+    // sehingga beranda gelap/skeleton tidak pernah terisi di perangkat.
+    // Timeout 60 detik memberi WebView waktu menyelesaikan challenge.
+    private var resolvedMainUrl: String? = null
+
+    // Portal resmi layarasia.site tidak kena challenge dan menunjuk
+    // host utama yang sedang aktif (server-2 saat ini). Ikuti petunjuk
+    // itu agar rotasi domain berikutnya tidak langsung mematikan
+    // plugin; kegagalan apa pun memakai host cadangan.
+    private suspend fun ensureMainUrl(): String {
+        resolvedMainUrl?.let { return it }
+        val found = runCatching {
+            val html = app.get("https://layarasia.site/", timeout = 15L).text
+            Regex("""https://(server-\d+\.layar\.asia)""").find(html)
+                ?.groupValues?.getOrNull(1)
+        }.getOrNull()
+        val url = if (found.isNullOrBlank()) mainUrl else "https://$found"
+        resolvedMainUrl = url
+        mainUrl = url
+        return url
     }
 
-    // Mengembalikan (kode HTTP, teks). 404 diteruskan apa adanya agar
-    // pemanggil bisa mengosongkan hasil, bukan melempar error.
+    // Tautan lama bisa menunjuk server-1; samakan ke host aktif.
+    private suspend fun onMainHost(url: String): String {
+        val base = ensureMainUrl()
+        return url.replace(Regex("""https?://server-\d+\.layar\.asia"""), base)
+    }
+
     private suspend fun fetchResponse(
         url: String,
         reqHeaders: Map<String, String> = headers
     ): Pair<Int, String> {
-        suspend fun killer(): Pair<Int, String> = cfMutex.withLock {
-            // Cek ulang clearance di dalam mutex: coroutine lain mungkin
-            // baru saja menyelesaikan challenge selagi menunggu giliran,
-            // dan permintaan ini tetap lewat killer agar cookie ikut.
-            hasClearanceFor(url)
-            val res = app.get(
-                url, headers = reqHeaders, interceptor = cfKiller, timeout = 30L
-            )
-            res.code to res.text
-        }
-        if (hostOf(url) != hostOf(mainUrl)) {
-            val res = app.get(url, headers = reqHeaders, timeout = 20L)
+        val target = onMainHost(url)
+        if (hostOf(target) != hostOf(ensureMainUrl())) {
+            val res = app.get(target, headers = reqHeaders, timeout = 20L)
             return res.code to res.text
         }
-        // Sudah pernah lolos verifikasi untuk host ini: langsung jalur
-        // killer agar cookie clearance ikut terkirim.
-        if (hasClearanceFor(url)) {
-            val solved = killer()
-            if (!isChallenge(solved.second)) return solved
-            // Sudah challenge walau lewat killer: jangan ulangi killer
-            // lagi (timeout menumpuk), laporkan apa adanya.
-            throw ErrorLoadingException("LayarAsia masih tertahan verifikasi Cloudflare. Coba lagi sebentar lagi.")
+        var last: Pair<Int, String>? = null
+        for (attempt in 1..2) {
+            val res = app.get(
+                target, headers = reqHeaders, interceptor = cfKiller, timeout = 60L
+            )
+            last = res.code to res.text
+            if (!isChallenge(last.second)) return last
+            if (attempt < 2) delay(2_000L)
         }
-        val plain = try {
-            val res = app.get(url, headers = reqHeaders, timeout = 20L)
-            res.code to res.text
-        } catch (_: Exception) {
-            null
-        }
-        if (plain != null && plain.second.isNotBlank() && !isChallenge(plain.second)) {
-            return plain
-        }
-        if (plain != null && plain.first == 404) return plain
-        val solved = killer()
-        if (isChallenge(solved.second)) {
-            throw ErrorLoadingException("LayarAsia masih tertahan verifikasi Cloudflare. Coba lagi sebentar lagi.")
-        }
-        return solved
+        throw ErrorLoadingException(
+            "LayarAsia masih tertahan verifikasi Cloudflare. " +
+                "Buka situsnya sekali di browser, lalu coba lagi."
+        )
     }
 
     private suspend fun fetchText(url: String, reqHeaders: Map<String, String> = headers): String =
@@ -118,42 +111,30 @@ class LayarAsia : MainAPI() {
     private suspend fun fetchDoc(url: String): Document =
         Jsoup.parse(fetchText(url), url)
 
+    // Bentuk query /series/?... adalah jalur arsip tema ini yang
+    // terbukti; jalur /genres/<slug>/ tebakan lama bisa 404.
     override val mainPage = mainPageOf(
-        "$mainUrl/" to "Rilisan Terbaru",
-        "$mainUrl/genres/drama-korea/" to "Drakor",
-        "$mainUrl/genres/chinese-drama/" to "Drachin",
-        "$mainUrl/type/movie/" to "Movie",
-        "$mainUrl/genres/varshow/" to "Variety Show",
-        "$mainUrl/series/" to "Semua Series"
+        "series/?order=update" to "Rilisan Terbaru",
+        "series/?type=movie&order=latest" to "Movie",
+        "series/?genre%5B%5D=drama-korea&order=update" to "Drakor",
+        "series/?country%5B%5D=china&order=update" to "Drachin",
+        "series/?genre%5B%5D=varshow&order=update" to "Variety Show",
+        "series/" to "Semua Series"
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val base = request.data
-        val url = if (page <= 1) {
-            base
-        } else {
-            "${base.trimEnd('/')}/page/$page/"
-        }
-
+        val base = ensureMainUrl()
+        val data = request.data
+        val sep = if (data.contains("?")) "&" else "?"
+        val url = if (page <= 1) "$base/$data" else "$base/$data${sep}page=$page"
         val (code, html) = fetchResponse(url)
         if (code == 404) {
             return newHomePageResponse(request.name, emptyList(), hasNext = false)
         }
-        var doc = Jsoup.parse(html, url)
-        var items = doc.select("article.bs, .listupd article, .film-item")
+        val doc = Jsoup.parse(html, url)
+        val items = doc.select("article.bs, .listupd article, .film-item")
             .mapNotNull { toSearchResponse(it) }
             .distinctBy { it.url }
-        // Seksi pertama (beranda) memuat sangat banyak kartu; batasi agar ringan.
-        // Jalur arsip movie bisa berbeda antar tema; coba bentuk query,
-        // hanya untuk halaman pertama agar halaman berikutnya tidak
-        // mengulang isi yang sama, dan page tetap diteruskan.
-        if (items.isEmpty() && base.contains("/type/movie") && page <= 1) {
-            doc = fetchDoc("$mainUrl/series/?type=movie&order=latest&page=$page")
-            items = doc.select("article.bs, .listupd article, .film-item")
-                .mapNotNull { toSearchResponse(it) }
-                .distinctBy { it.url }
-        }
-        if (base == "$mainUrl/") items = items.take(40)
         if (items.isEmpty() && page <= 1) {
             throw ErrorLoadingException("Katalog LayarAsia kosong dari server. Coba lagi sebentar lagi.")
         }
@@ -162,7 +143,7 @@ class LayarAsia : MainAPI() {
 
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        val url = "$mainUrl/?s=$encoded"
+        val url = "${ensureMainUrl()}/?s=$encoded"
         val (code, html) = fetchResponse(url)
         if (code == 404) return emptyList()
         val doc = Jsoup.parse(html, url)
