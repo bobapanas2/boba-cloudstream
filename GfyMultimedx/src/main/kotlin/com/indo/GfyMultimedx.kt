@@ -61,12 +61,18 @@ class GfyMultimedx : MainAPI() {
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val items = fetchSectionItems(request.data, page)
+        // Home ignores ?page= and repeats itself (~85% duplicates on
+        // page 2), so home is a single page.
+        val isHome = request.data.trimEnd('/') == mainUrl
+        if (isHome) {
+            return newHomePageResponse(request.name, items, hasNext = false)
+        }
         if (page > 1 && items.isNotEmpty()) {
             // Situs bisa mengabaikan ?page= dan mengembalikan halaman
-            // pertama lagi; kalau isinya sama, anggap sudah habis
-            // supaya pagination tidak mengulang kartu yang sama.
+            // pertama lagi; mayoritas duplikat = sudah habis.
             val firstPageUrls = fetchSectionItems(request.data, 1).map { it.url }.toSet()
-            if (items.all { it.url in firstPageUrls }) {
+            val duplicates = items.count { it.url in firstPageUrls }
+            if (duplicates * 2 > items.size) {
                 return newHomePageResponse(request.name, emptyList(), hasNext = false)
             }
         }
@@ -76,7 +82,9 @@ class GfyMultimedx : MainAPI() {
     private suspend fun fetchSectionItems(sectionUrl: String, page: Int): List<SearchResponse> {
         val url = if (page <= 1) sectionUrl else "$sectionUrl?page=$page"
         val doc = app.get(url, headers = headers).document
-        return doc.select("a.web-media-link, a[href*='/film/']")
+        // Only real media cards: a bare a[href*='/film/'] also matches
+        // the hero "Tonton Sekarang" button.
+        return doc.select("a.web-media-link")
             .mapNotNull { toSearchResponse(it) }
             .distinctBy { it.url }
     }
@@ -85,14 +93,48 @@ class GfyMultimedx : MainAPI() {
         val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
         val url = "$mainUrl/cari?q=$encoded"
         val doc = app.get(url, headers = headers).document
-        return doc.select("a.web-media-link, a[href*='/film/']").mapNotNull { toSearchResponse(it) }
+        return doc.select("a.web-media-link")
+            .mapNotNull { toSearchResponse(it) }
+            .distinctBy { it.url }
     }
 
     private fun cleanTitle(raw: String): String {
-        return raw.replace(Regex("""^Poster\s*""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""^[▶★\s0-9.]+"""), "")
-            .replace(Regex("""(?:Film|Serial|Anime)$""", RegexOption.IGNORE_CASE), "")
+        // Strip a leading play mark / star rating only. Leading digits
+        // are part of real titles ("1917", "365 Days") and stay.
+        var title = raw.trim()
+            .replace(Regex("""^Poster\s+""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""^[▶►]\s*"""), "")
+            .replace(Regex("""^★\s*[0-9]+(?:\.[0-9]+)?\s*[·|\-]?\s*"""), "")
             .trim()
+        val withoutKind = title
+            .replace(Regex("""\s+(?:Film|Serial|Anime)$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+        if (withoutKind.isNotBlank()) title = withoutKind
+        return title
+    }
+
+    private fun isPlaceholderPoster(url: String?): Boolean {
+        if (url.isNullOrBlank()) return true
+        val low = url.lowercase()
+        return low.startsWith("data:") || low.contains("placeholder") ||
+            low.contains("lazy") || low.contains("spinner") ||
+            low.contains("loading") || low.contains("1x1") ||
+            low.contains("blank.") || low.contains("no-image")
+    }
+
+    /** Real poster URL: lazy-load attributes win over a placeholder src. */
+    private fun posterOf(img: Element?): String? {
+        if (img == null) return null
+        val candidates = listOf(
+            img.attr("data-src"), img.attr("data-lazy-src"),
+            img.attr("data-original"),
+            img.attr("srcset").substringBefore(',').trim().substringBefore(' '),
+            img.attr("data-srcset").substringBefore(',').trim().substringBefore(' '),
+            img.attr("src")
+        )
+        val picked = candidates.firstOrNull { it.isNotBlank() && !isPlaceholderPoster(it) }
+            ?: return null
+        return fixUrlNull(picked)
     }
 
     private fun toSearchResponse(element: Element): SearchResponse? {
@@ -107,13 +149,21 @@ class GfyMultimedx : MainAPI() {
             ?: element.text().trim()
         val title = cleanTitle(rawTitle)
         if (title.isBlank()) return null
+        // Hero/CTA links are not cards.
+        if (title.equals("Tonton Sekarang", ignoreCase = true) ||
+            title.equals("Watch Now", ignoreCase = true) ||
+            title.equals("Putar Sekarang", ignoreCase = true)
+        ) return null
+        val hasCardImage = element.selectFirst("img") != null ||
+            element.attr("data-web-title").isNotBlank() ||
+            element.attr("data-web-backdrop").isNotBlank()
+        if (!hasCardImage) return null
 
         // Poster potret dari <img> dulu; backdrop hanya cadangan bila
         // tidak ada img (SearchResponse tidak punya backgroundPosterUrl).
-        val poster = element.selectFirst("img")
-            ?.let { it.attr("src").ifBlank { it.attr("data-src") } }
-            ?.ifBlank { null }?.let { fixUrlNull(it) }
-            ?: element.attr("data-web-backdrop").ifBlank { null }?.let { fixUrlNull(it) }
+        val poster = posterOf(element.selectFirst("img"))
+            ?: element.attr("data-web-backdrop").ifBlank { null }
+                ?.takeIf { !isPlaceholderPoster(it) }?.let { fixUrlNull(it) }
 
         // Rating/tahun dari meta kartu, mis. "★ 4.9 · 2026 · 109m";
         // teks kartu jadi cadangan bila atribut meta kosong.
@@ -121,8 +171,11 @@ class GfyMultimedx : MainAPI() {
         val cardText = element.text()
         val score = Regex("""★\s*([0-9.]+)""").find(meta)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
             ?: Regex("""★\s*([0-9.]+)""").find(cardText)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
-        val year = Regex("""\b(19\d{2}|20\d{2})\b""").find(meta)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            ?: Regex("""★[^·]*·\s*(19\d{2}|20\d{2})\b""").find(cardText)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        // Genre/search cards may carry the year only as bare card text.
+        val year = element.attr("data-year").toIntOrNull()?.takeIf { it in 1900..2035 }
+            ?: Regex("""\b(19\d{2}|20\d{2})\b""").find(meta)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: Regex("""\b(19\d{2}|20\d{2})\b""").find(cardText)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: Regex("""-(19\d{2}|20\d{2})(?:-|/|$)""").find(href)?.groupValues?.getOrNull(1)?.toIntOrNull()
 
         val kind = element.attr("data-kind").lowercase()
         val tvType = when {
@@ -189,14 +242,39 @@ class GfyMultimedx : MainAPI() {
             com.lagradost.cloudstream3.CommonActivity.activity, resp.cookies
         )
 
+        // The h1 can be the site tagline ("Satu ruang. Banyak
+        // cerita.") instead of the film title; reject tagline/site
+        // candidates and fall through to og:title / slug.
+        fun titleCandidate(raw: String?): String? {
+            val cleaned = raw?.trim()
+                ?.replace(Regex("""\s*[|\-]\s*GfyMultimedx.*$""", RegexOption.IGNORE_CASE), "")
+                ?.trim()?.ifBlank { null } ?: return null
+            val low = cleaned.lowercase()
+            if (low.contains("satu ruang") || low == "gfymultimedx" ||
+                low.startsWith("gfymultimedx")
+            ) return null
+            return cleanTitle(cleaned).ifBlank { null }
+        }
         val rawTitle = doc.selectFirst("h1")?.text()?.trim()
             ?: doc.selectFirst("meta[property='og:title']")?.attr("content")?.trim()
             ?: "GfyMultimedx"
-        val title = cleanTitle(rawTitle)
+        val title = titleCandidate(doc.selectFirst("h1")?.text())
+            ?: titleCandidate(doc.selectFirst("meta[property='og:title']")?.attr("content"))
+            ?: titleCandidate(doc.title())
+            ?: url.substringAfterLast('/').substringBefore('?')
+                .replace(Regex("""[-_]+"""), " ").trim()
+                .replaceFirstChar { it.uppercase() }
+                .ifBlank { "GfyMultimedx" }
 
-        val poster = doc.selectFirst("meta[property='og:image']")?.attr("content")
+        // Portrait poster from the media block; og:image is the
+        // landscape backdrop, not the poster.
+        val poster = posterOf(doc.selectFirst(".web-media-poster img"))
             ?: doc.selectFirst("video[poster]")?.attr("poster")
-            ?: doc.selectFirst(".web-media-poster img, img")?.attr("src")
+                ?.takeIf { !isPlaceholderPoster(it) }?.let { fixUrlNull(it) }
+            ?: posterOf(doc.selectFirst("img"))
+        val ogImage = doc.selectFirst("meta[property='og:image']")?.attr("content")
+            ?.takeIf { !isPlaceholderPoster(it) }?.let { fixUrlNull(it) }
+        val backdrop = ogImage?.takeIf { it != poster }
 
         val plot = doc.selectFirst("meta[property='og:description']")?.attr("content")?.trim()
             ?: doc.selectFirst(".synopsis, p")?.text()?.trim()
@@ -212,7 +290,23 @@ class GfyMultimedx : MainAPI() {
             ?: ""
         val year = Regex("""\b(19\d{2}|20\d{2})\b""").find(metaArea)?.groupValues?.getOrNull(1)?.toIntOrNull()
             ?: Regex("""\((19\d{2}|20\d{2})\)""").find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        val tags = doc.select("a[href*='/genre/']").map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
+        // Genres only from the metadata area; a global /genre/ sweep
+        // picks up the whole site menu.
+        val scopedTags = doc.select(
+            ".web-media-meta a[href*='/genre/'], .detail-meta a[href*='/genre/'], " +
+                ".movie-meta a[href*='/genre/'], [data-web-meta] a[href*='/genre/']"
+        ).map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
+        val tags = scopedTags.ifEmpty {
+            val fallback = doc.select("a[href*='/genre/']")
+                .filter { a ->
+                    a.parents().none { parent ->
+                        parent.tagName() in setOf("nav", "header", "footer", "aside")
+                    }
+                }
+                .map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
+            // A long list is the menu, not this title's genres.
+            if (fallback.size > 8) emptyList() else fallback
+        }
 
         val trailerUrl = doc.selectFirst("[data-web-trailer]")?.attr("data-web-trailer")?.ifBlank { null }?.let {
             if (it.startsWith("http")) it else "https://www.youtube.com/watch?v=$it"
@@ -255,6 +349,7 @@ class GfyMultimedx : MainAPI() {
 
             newTvSeriesLoadResponse(title, url, tvType, episodes) {
                 this.posterUrl = poster
+                this.backgroundPosterUrl = backdrop
                 this.plot = plot
                 this.year = year
                 this.tags = tags
@@ -263,6 +358,7 @@ class GfyMultimedx : MainAPI() {
         } else {
             newMovieLoadResponse(title, url, TvType.Movie, url) {
                 this.posterUrl = poster
+                this.backgroundPosterUrl = backdrop
                 this.plot = plot
                 this.year = year
                 this.tags = tags
@@ -308,92 +404,147 @@ class GfyMultimedx : MainAPI() {
             subtitleCallback(newSubtitleFile(label, subUrl))
         }
 
+        // foundStream only turns true when the callback really fires.
         var foundStream = false
+        val counting: (ExtractorLink) -> Unit = { link ->
+            foundStream = true
+            callback(link)
+        }
 
-        // 2. Extract video from data-gfy-deferred-source
+        // 2. Extract video from data-gfy-deferred-source. The POST is a
+        // Laravel endpoint: without X-XSRF-TOKEN (the URL-decoded
+        // XSRF-TOKEN cookie) it answers 419.
         val video = doc.selectFirst("video[data-gfy-deferred-source]")
         val deferredSource = video?.attr("data-gfy-deferred-source")
 
         if (!deferredSource.isNullOrBlank()) {
-            try {
-                val endpoint = fixUrl(deferredSource)
-                val postResp = app.post(
-                    endpoint,
-                    headers = mapOf(
+            val endpoint = fixUrl(deferredSource)
+            var cookies = GfyAuth.sessionCookieMap(
+                com.lagradost.cloudstream3.CommonActivity.activity
+            ) + pageResp.cookies
+            var attempt = 0
+            while (attempt < 2 && !foundStream) {
+                attempt++
+                try {
+                    val xsrf = cookies.entries
+                        .firstOrNull { it.key.equals("XSRF-TOKEN", ignoreCase = true) }
+                        ?.value?.let { raw ->
+                            runCatching {
+                                java.net.URLDecoder.decode(
+                                    raw.replace("+", "%2B"), "UTF-8"
+                                )
+                            }.getOrDefault(raw)
+                        }
+                    val postHeaders = mutableMapOf(
                         "Accept" to "application/json",
                         "X-Requested-With" to "XMLHttpRequest",
                         "Referer" to data,
-                        "Origin" to mainUrl
-                    ),
-                    cookies = GfyAuth.sessionCookieMap(
-                        com.lagradost.cloudstream3.CommonActivity.activity
-                    ) + pageResp.cookies
-                ).text
+                        "Origin" to mainUrl,
+                        "User-Agent" to headers.getValue("User-Agent")
+                    )
+                    if (!xsrf.isNullOrBlank()) postHeaders["X-XSRF-TOKEN"] = xsrf
+                    val postResp = app.post(
+                        endpoint,
+                        headers = postHeaders,
+                        cookies = cookies
+                    )
+                    if (postResp.code == 419 && attempt == 1) {
+                        // Stale token: refresh the page cookies once.
+                        val refresh = app.get(data, headers = reqHeaders)
+                        GfyAuth.mergeSessionCookies(
+                            com.lagradost.cloudstream3.CommonActivity.activity,
+                            refresh.cookies
+                        )
+                        cookies = GfyAuth.sessionCookieMap(
+                            com.lagradost.cloudstream3.CommonActivity.activity
+                        ) + refresh.cookies
+                        continue
+                    }
+                    val json = JSONObject(postResp.text)
+                    val streamUrl = json.optString("url")
+                    val streamType = json.optString("type").lowercase()
+                    val isHls = streamType == "hls" || streamUrl.contains(".m3u8")
+                    val qualityLabel = json.optString("quality")
+                        .ifBlank { json.optString("resolution") }
+                        .ifBlank { json.optString("label") }
+                    val quality = when {
+                        qualityLabel.contains("2160") -> Qualities.P2160.value
+                        qualityLabel.contains("1440") -> Qualities.P1440.value
+                        qualityLabel.contains("1080") -> Qualities.P1080.value
+                        qualityLabel.contains("720") -> Qualities.P720.value
+                        qualityLabel.contains("480") -> Qualities.P480.value
+                        qualityLabel.contains("360") -> Qualities.P360.value
+                        else -> Qualities.Unknown.value
+                    }
+                    val qualityName = if (quality == Qualities.Unknown.value) {
+                        this.name
+                    } else {
+                        "${this.name} ${quality}p"
+                    }
 
-                val json = JSONObject(postResp)
-                val streamUrl = json.optString("url")
-                val isHls = json.optString("type") == "hls" || streamUrl.contains(".m3u8")
-
-                if (streamUrl.isNotBlank() && streamUrl.startsWith("http")) {
-                    if (isHls) {
-                        try {
-                            val m3u8Links = M3u8Helper.generateM3u8(this.name, streamUrl, mainUrl)
-                            if (m3u8Links.isNotEmpty()) {
-                                m3u8Links.forEach { callback(it) }
-                                foundStream = true
-                            } else {
-                                callback(
-                                    newExtractorLink(
-                                        this.name,
-                                        this.name,
-                                        streamUrl,
-                                        type = ExtractorLinkType.M3U8
-                                    ) {
-                                        this.referer = mainUrl
-                                    }
-                                )
-                                foundStream = true
+                    if (streamUrl.isNotBlank() && streamUrl.startsWith("http")) {
+                        val path = streamUrl.substringBefore('?').lowercase()
+                        val isDirectVideo = path.endsWith(".mp4") ||
+                            path.endsWith(".mkv") || path.endsWith(".webm") ||
+                            path.endsWith(".mov") || streamType == "video" ||
+                            streamType.startsWith("video/")
+                        when {
+                            isHls -> {
+                                val m3u8Links = runCatching {
+                                    M3u8Helper.generateM3u8(this.name, streamUrl, mainUrl)
+                                }.getOrDefault(emptyList())
+                                if (m3u8Links.isNotEmpty()) {
+                                    m3u8Links.forEach { counting(it) }
+                                } else {
+                                    counting(
+                                        newExtractorLink(
+                                            this.name, qualityName, streamUrl,
+                                            type = ExtractorLinkType.M3U8
+                                        ) {
+                                            this.referer = mainUrl
+                                            this.quality = quality
+                                        }
+                                    )
+                                }
                             }
-                        } catch (_: Exception) {
-                            callback(
+                            isDirectVideo -> counting(
                                 newExtractorLink(
-                                    this.name,
-                                    this.name,
-                                    streamUrl,
-                                    type = ExtractorLinkType.M3U8
+                                    this.name, qualityName, streamUrl,
+                                    type = ExtractorLinkType.VIDEO
                                 ) {
                                     this.referer = mainUrl
+                                    this.quality = quality
                                 }
                             )
-                            foundStream = true
-                        }
-                    } else {
-                        callback(
-                            newExtractorLink(
-                                this.name,
-                                this.name,
-                                streamUrl,
-                                type = ExtractorLinkType.VIDEO
-                            ) {
-                                this.referer = mainUrl
-                                this.quality = Qualities.P1080.value
+                            else -> {
+                                // Viewer/embed/premium page (e.g. a
+                                // pixeldrain viewer HTML): hand it to
+                                // the extractors instead of labelling
+                                // HTML as a 1080p video. If no
+                                // extractor claims it, this fails
+                                // honestly via foundStream staying false.
+                                loadExtractor(streamUrl, data, subtitleCallback, counting)
                             }
-                        )
-                        foundStream = true
+                        }
                     }
+                } catch (_: Exception) {
                 }
-            } catch (_: Exception) {
             }
         }
 
-        // 3. Fallback: check for iframes
-        doc.select("iframe.external-embed, .player iframe, iframe[src]").forEach { iframe ->
-            val src = fixUrlNull(iframe.attr("src")) ?: return@forEach
-            if (!src.contains("quge5") && !src.contains("adsterra") && !src.contains("highrevenueformat")) {
-                loadExtractor(src, data, subtitleCallback, callback)
-                foundStream = true
+        // 3. Fallback: check for iframes (never the trailer).
+        doc.select("iframe.external-embed, .player iframe, iframe[src]")
+            .mapNotNull { fixUrlNull(it.attr("src").ifBlank { it.attr("data-src") }) }
+            .distinct()
+            .forEach { src ->
+                if (!src.contains("quge5") && !src.contains("adsterra") &&
+                    !src.contains("highrevenueformat") &&
+                    !src.contains("youtube.com") && !src.contains("youtu.be") &&
+                    !src.contains("youtube-nocookie.com")
+                ) {
+                    loadExtractor(src, data, subtitleCallback, counting)
+                }
             }
-        }
 
         return foundStream
     }
