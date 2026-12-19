@@ -94,8 +94,18 @@ class KawanFilm : MainAPI() {
         val linkEl = element.selectFirst("h2.entry-title a, .entry-title a, .content-thumbnail a") ?: return null
         val href = fixUrlNull(linkEl.attr("href")) ?: return null
         if (!href.startsWith(mainUrl)) return null
-        val rawTitle = element.selectFirst(".entry-title a")?.text()?.trim()?.ifBlank { null }
-            ?: return null
+        val titleEl = element.selectFirst(".entry-title a")
+        val textTitle = titleEl?.text()?.trim()?.ifBlank { null }
+        // Teks kartu terpotong ("…"/"..."): judul utuh ada di title attr.
+        val rawTitle = if (textTitle != null &&
+            (textTitle.endsWith("…") || textTitle.endsWith("..."))
+        ) {
+            titleEl?.attr("title")?.trim()?.ifBlank { null }
+                ?: linkEl.attr("title").trim().ifBlank { null }
+                ?: textTitle
+        } else {
+            textTitle ?: linkEl.attr("title").trim().ifBlank { null }
+        } ?: return null
         val title = cleanTitle(rawTitle)
         if (title.isBlank()) return null
         val poster = element.selectFirst(".content-thumbnail img, img")?.imageUrl()
@@ -150,7 +160,8 @@ class KawanFilm : MainAPI() {
         val episodeLinks = doc.select("a[href*='/eps/']")
             .mapNotNull { a ->
                 val href = fixUrlNull(a.attr("href")) ?: return@mapNotNull null
-                val m = Regex("""season-(\d+)-episode-(\d+)""", RegexOption.IGNORE_CASE).find(href)
+                // "season-N-episode-M" atau cukup "episode-M" (season 1).
+                val m = Regex("""(?:season-(\d+)-)?episode-(\d+)""", RegexOption.IGNORE_CASE).find(href)
                     ?: return@mapNotNull null
                 Triple(href, m.groupValues[1].toIntOrNull() ?: 1, m.groupValues[2].toIntOrNull())
             }
@@ -249,21 +260,46 @@ class KawanFilm : MainAPI() {
             }
         }
 
+        if (embeds.isEmpty()) {
+            throw ErrorLoadingException(
+                "Tidak ada pemutar di halaman KawanFilm ini " +
+                    "(halaman batch/complete mungkin belum punya player). " +
+                    "Coba judul/episode lain atau coba lagi sebentar lagi."
+            )
+        }
+
         var foundAny = false
-        val counting: (ExtractorLink) -> Unit = { foundAny = true; callback(it) }
+        // Link/subtitle yang sama dari tab berbeda hanya dikirim sekali.
+        val seenLinks = mutableSetOf<String>()
+        val counting: (ExtractorLink) -> Unit = { link ->
+            if (seenLinks.add(link.url)) {
+                foundAny = true
+                callback(link)
+            }
+        }
+        val seenSubs = mutableSetOf<String>()
+        val dedupSubs: (SubtitleFile) -> Unit = { sub ->
+            if (seenSubs.add(sub.url)) subtitleCallback(sub)
+        }
         for (src in embeds.distinct()) {
             runCatching {
                 when {
                     src.contains("abyssplayer") || src.contains("hydrax") ||
                         src.contains("abyss.to") || src.contains("playhydrax") ->
-                        extractAbyss(src, data, subtitleCallback, counting)
+                        extractAbyss(src, data, dedupSubs, counting)
                     src.contains("strp2p") || src.contains("rpmvid") ->
-                        extractResolve(src, data, subtitleCallback, counting)
-                    else -> loadExtractor(src, data, subtitleCallback, counting)
+                        extractResolve(src, data, dedupSubs, counting)
+                    else -> loadExtractor(src, data, dedupSubs, counting)
                 }
             }
         }
-        return foundAny
+        if (!foundAny) {
+            throw ErrorLoadingException(
+                "Tautan putar KawanFilm gagal diambil dari pemutar. " +
+                    "Coba lagi atau ganti jaringan."
+            )
+        }
+        return true
     }
 
     // Pemutar strp2p/rpmvid: /api/public/resolve?file1=<id>&host=<host>

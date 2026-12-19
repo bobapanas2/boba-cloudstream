@@ -40,15 +40,24 @@ class Ngefilm : MainAPI() {
     // challenge, lempar error jujur — jangan kembalikan halaman verifikasi
     // seolah detail/katalog (judul palsu "Ngefilm").
     private suspend fun getDocument(url: String): Document {
-        var doc = app.get(url, headers = headers, interceptor = cfKiller).document
+        var res = app.get(url, headers = headers, interceptor = cfKiller)
+        var doc = res.document
         var attempt = 1
         while (attempt < 5 && isChallengePage(doc)) {
             delay(1_500L * attempt)
-            doc = app.get(url, headers = headers, interceptor = cfKiller).document
+            res = app.get(url, headers = headers, interceptor = cfKiller)
+            doc = res.document
             attempt++
         }
         if (isChallengePage(doc)) {
             throw ErrorLoadingException("Ngefilm masih tertahan verifikasi. Coba lagi sebentar lagi.")
+        }
+        // Kode galat sesudah challenge selesai jangan diparse
+        // seolah katalog/detail kosong.
+        if (res.code >= 400) {
+            throw ErrorLoadingException(
+                "Ngefilm menjawab HTTP ${res.code}. Coba lagi sebentar lagi."
+            )
         }
         return doc
     }
@@ -94,6 +103,11 @@ class Ngefilm : MainAPI() {
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val doc = getDocument(pageUrl(request.data, page))
         val items = doc.select(cardSelector).mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
+        if (page <= 1 && items.isEmpty()) {
+            throw ErrorLoadingException(
+                "Katalog Ngefilm kosong dari server. Coba lagi sebentar lagi."
+            )
+        }
         // hasNext jujur dari tautan pagination bila markupnya ada.
         val nextLink = doc.selectFirst(
             "a.next, .pagination a[href*='/page/${page + 1}/'], " +
@@ -132,7 +146,14 @@ class Ngefilm : MainAPI() {
     private fun toSearchResponse(element: Element): SearchResponse? {
         val linkEl = element.selectFirst("h2.entry-title a, .entry-title a, .content-thumbnail a, a[href]") ?: return null
         val href = fixUrlNull(linkEl.attr("href")) ?: return null
-        if (!href.startsWith(mainUrl)) return null
+        // Pola domain situs, bukan host persis: rotasi
+        // new39 -> new40 (atau TLD lain) tidak boleh membuang
+        // semua kartu diam-diam.
+        if (!Regex(
+                """^https?://(?:[a-z0-9-]+\.)*ngefilm(?:21)?\.[a-z]{2,}(?:[:/]|$)""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(href)
+        ) return null
 
         val rawTitle = element.selectFirst(".entry-title a, .entry-title")?.text()?.trim()?.ifBlank { null }
             ?: linkEl.attr("title").trim().ifBlank { null }

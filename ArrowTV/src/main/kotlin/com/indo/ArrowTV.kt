@@ -10,6 +10,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.MovieLoadResponse
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.app
@@ -60,6 +62,15 @@ class ArrowTV(private val appContext: Context) : TmdbProvider() {
     // tetapi tidak mendefinisikan mainPage; tanpa entri ini CloudStream
     // tidak pernah memanggil getMainPage dan beranda tampil kosong.
     override val mainPage = mainPageOf("" to "ArrowTV")
+
+    // TmdbProvider bawaan hardcode en-US dan tanpa backdrop; suntik
+    // ulang metadata TMDB id-ID (fallback en) + cuplikan + sinopsis
+    // episode. Judul+tahun dari TMDB sendiri, cocok ketat helper.
+    override suspend fun load(url: String): LoadResponse {
+        val response = super.load(url)
+        runCatching { TmdbHelper.enrich(response, response is MovieLoadResponse) }
+        return response
+    }
 
     override suspend fun loadLinks(
         data: String,

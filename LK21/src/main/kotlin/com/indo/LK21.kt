@@ -106,10 +106,12 @@ class LK21 : MainAPI() {
      */
     private suspend fun ensureDomains() {
         if (domainsResolved) return
-        domainsResolved = true
         resolvedMovieUrl = resolvePortal("https://lk21.de/", "lk21official") ?: resolvedMovieUrl
         resolvedSeriesUrl = resolvePortal("https://dramamu.lk21.de/", "nontondrama") ?: resolvedSeriesUrl
         resolvedSeriesUrl?.let { mainUrl = it }
+        // Hanya tandai resolved bila kedua portal berhasil; bila gagal,
+        // panggilan berikutnya mencoba lagi (domain cadangan tetap dipakai).
+        domainsResolved = resolvedMovieUrl != null && resolvedSeriesUrl != null
     }
 
     private suspend fun resolvePortal(portal: String, hostHint: String): String? {
@@ -404,7 +406,10 @@ class LK21 : MainAPI() {
                 score?.let { this.score = Score.from10(it) }
             }
         }
-        TmdbHelper.enrich(response, episodes.isEmpty())
+        // Host nontondrama adalah series: walau daftar episode kosong,
+        // jangan perlakukan sebagai film.
+        val isMovie = episodes.isEmpty() && !fixedUrl.contains("nontondrama")
+        TmdbHelper.enrich(response, isMovie)
         return response
     }
 
@@ -713,6 +718,12 @@ class LK21 : MainAPI() {
             }
         }
 
-        return foundAny
+        if (!foundAny) {
+            throw ErrorLoadingException(
+                "Tautan putar LK21 tidak ditemukan dari server mana pun. " +
+                    "Coba lagi atau ganti jaringan."
+            )
+        }
+        return true
     }
 }

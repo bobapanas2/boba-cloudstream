@@ -168,53 +168,75 @@ class MovieBox : MainAPI() {
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val token = getBearerToken()
-        if (token.isNotBlank()) {
-            val headers = baseHeaders + mapOf(
-                "Content-Type" to "application/json",
-                "Authorization" to "Bearer $token",
-                "X-Request-Lang" to "en"
-            )
-            val allItems = mutableListOf<Map<String, Any?>>()
-            var page = 1
-            val maxPages = 3
-            var hasMore = true
+        val words = query.lowercase().split(Regex("""[^a-z0-9]+"""))
+            .filter { it.length >= 2 }
+        // subjectType 6 = musik/audio, bukan hasil tontonan; judul
+        // tanpa satu pun kata query adalah rekomendasi tak relevan.
+        fun relevant(s: Map<String, Any?>): Boolean =
+            toInt(s["subjectType"]) != 6 &&
+                (words.isEmpty() || words.any { word ->
+                    (s["title"]?.toString() ?: "").lowercase().contains(word)
+                })
 
-            while (page <= maxPages && hasMore) {
-                // Encoder JSON sungguhan: query berisi kutip/backslash tidak
-                // boleh merusak body.
-                val body = JSONObject()
-                    .put("keyword", query)
-                    .put("page", page)
-                    .put("perPage", 28)
-                    .put("subjectType", 0)
-                    .toString()
-                val raw = app.post("$apiBase/wefeed-h5api-bff/subject/search", json = JsonAsString(body), headers = headers, referer = "$mainUrl/").text ?: ""
-                val root = tryParseJson<Map<String, Any?>>(raw)
-                val data = root?.get("data") as? Map<*, *> ?: break
-                val pager = data["pager"] as? Map<*, *>
-                hasMore = pager?.get("hasMore") as? Boolean ?: false
-                val items = data["items"] as? List<*> ?: emptyList<Any>()
-                if (items.isEmpty()) break
-                allItems.addAll(items.mapNotNull { it as? Map<String, Any?> })
-                page++
-            }
+        var token = getBearerToken()
+        // Token basi bisa menjawab 401/kosong: refresh sekali saja,
+        // lalu ulangi search dengan token baru sebelum fallback.
+        for (attempt in 0..1) {
+            if (token.isNotBlank()) {
+                val headers = baseHeaders + mapOf(
+                    "Content-Type" to "application/json",
+                    "Authorization" to "Bearer $token",
+                    "X-Request-Lang" to "en"
+                )
+                val allItems = mutableListOf<Map<String, Any?>>()
+                var page = 1
+                val maxPages = 3
+                var hasMore = true
 
-            if (allItems.isNotEmpty()) {
-                return allItems
+                while (page <= maxPages && hasMore) {
+                    // Encoder JSON sungguhan: query berisi kutip/backslash tidak
+                    // boleh merusak body.
+                    val body = JSONObject()
+                        .put("keyword", query)
+                        .put("page", page)
+                        .put("perPage", 28)
+                        .put("subjectType", 0)
+                        .toString()
+                    val resp = app.post("$apiBase/wefeed-h5api-bff/subject/search", json = JsonAsString(body), headers = headers, referer = "$mainUrl/")
+                    val raw = resp.text ?: ""
+                    val root = tryParseJson<Map<String, Any?>>(raw)
+                    if (resp.code == 401 || toInt(root?.get("code")) == 401) break
+                    val data = root?.get("data") as? Map<*, *> ?: break
+                    val pager = data["pager"] as? Map<*, *>
+                    hasMore = pager?.get("hasMore") as? Boolean ?: false
+                    val items = data["items"] as? List<*> ?: emptyList<Any>()
+                    if (items.isEmpty()) break
+                    allItems.addAll(items.mapNotNull { it as? Map<String, Any?> })
+                    page++
+                }
+
+                val results = allItems
                     .distinctBy { it["detailPath"]?.toString() }
                     .filter { it["detailPath"]?.toString()?.isNotBlank() == true }
+                    .filter { relevant(it) }
                     .mapNotNull { toSearchResponseFromSubject(it) }
+                if (results.isNotEmpty()) return results
+            }
+            if (attempt == 0) {
+                bearerToken = null
+                token = getBearerToken()
             }
         }
 
-        val pools = mainPage.flatMap { (_, id) ->
+        // mainPage: pasangan (id ranking, nama seksi).
+        val pools = mainPage.flatMap { (id, _) ->
             val r = apiGetWithToken("/wefeed-h5api-bff/ranking-list/content?id=$id&page=1&perPage=20")
             toSubjectList(r)
         }
 
         return pools
             .distinctBy { it["detailPath"]?.toString() }
+            .filter { toInt(it["subjectType"]) != 6 }
             .filter { (it["title"]?.toString() ?: "").contains(query, ignoreCase = true) }
             .mapNotNull { toSearchResponseFromSubject(it) }
     }
@@ -265,7 +287,14 @@ class MovieBox : MainAPI() {
             ?.mapNotNull { it as? Map<*, *> }
             .orEmpty()
 
-        val isSeriesLike = seasons.isNotEmpty() && (toInt(seasons.first()["maxEp"]) ?: 0) > 1
+        // Series 1 episode tetap series: penentu subjectType, bukan
+        // jumlah episode (maxEp > 1 hanya cadangan bila tipe absen).
+        val hasEpisode = seasons.any {
+            (toInt(it["maxEp"]) ?: 0) >= 1 || !it["allEp"]?.toString().isNullOrBlank()
+        }
+        val isSeriesLike = seasons.isNotEmpty() && hasEpisode &&
+            (subjectType == 2 || subjectType == 3 ||
+                (toInt(seasons.first()["maxEp"]) ?: 0) > 1)
 
         if (isSeriesLike) {
             val episodes = mutableListOf<Episode>()
@@ -346,6 +375,13 @@ class MovieBox : MainAPI() {
 
         val subjectId = if (!sid.isNullOrBlank()) sid else detSubject?.get("subjectId")?.toString().orEmpty()
         if (subjectId.isBlank()) return false
+        // Data episode series memakai se=/ep= persis; data movie
+        // memakai detailSe=/detailEp=. Konfigurasi cadangan
+        // (0,0)/(1,1) hanya untuk movie — untuk series ia bisa
+        // memutar episode lain dari yang dipilih.
+        val detSubjectType = toInt(detSubject?.get("subjectType"))
+        val isSeriesPlay = detSubjectType == 2 || detSubjectType == 3 ||
+            Regex("""[?&]se=\d+""").containsMatchIn(data)
 
         if (se == "0" && ep == "0") {
             val rSeasons = (detResource?.get("seasons") as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
@@ -387,9 +423,10 @@ class MovieBox : MainAPI() {
             val dubId = dub["subjectId"]?.toString() ?: continue
             val dubName = dub["lanName"]?.toString() ?: "Unknown"
 
-            // Konfigurasi cadangan (se/ep alternatif) hanya untuk dub pertama.
+            // Konfigurasi cadangan (se/ep alternatif) hanya untuk
+            // movie, dub pertama; series konfigurasi persis saja.
             val tryConfigs = mutableListOf(Pair(se, ep))
-            if (dubIndex == 0) {
+            if (dubIndex == 0 && !isSeriesPlay) {
                 if (se == "0" && ep == "0") {
                     tryConfigs.add(Pair("1", "1"))
                 } else {

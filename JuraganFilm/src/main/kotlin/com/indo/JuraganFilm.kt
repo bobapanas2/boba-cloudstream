@@ -71,6 +71,9 @@ class JuraganFilm : MainAPI() {
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val doc = app.get(pageUrl(request.data, page), headers = headers, interceptor = cfKiller).document
         val items = doc.select(cardSelector).mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
+        if (items.isEmpty() && page <= 1) {
+            throw ErrorLoadingException("Katalog Juragan Film kosong dari server. Coba lagi sebentar lagi.")
+        }
         return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
     }
 
@@ -82,12 +85,22 @@ class JuraganFilm : MainAPI() {
         val seen = mutableSetOf<String>()
         for (page in 1..3) {
             val url = if (page <= 1) "$mainUrl/?s=$q" else "$mainUrl/page/$page/?s=$q"
-            val doc = runCatching {
+            val doc = try {
                 app.get(url, headers = headers, interceptor = cfKiller).document
-            }.getOrNull() ?: break
+            } catch (e: Exception) {
+                if (page <= 1) {
+                    throw ErrorLoadingException("Pencarian Juragan Film gagal dimuat: ${e.message}")
+                }
+                break
+            }
             val items = doc.select(cardSelector).mapNotNull { toSearchResponse(it) }
                 .filter { seen.add(it.url) }
-            if (items.isEmpty()) break
+            if (items.isEmpty()) {
+                if (page <= 1) {
+                    throw ErrorLoadingException("Pencarian Juragan Film kosong dari server. Coba kata kunci lain atau coba lagi sebentar lagi.")
+                }
+                break
+            }
             results.addAll(items)
         }
         return results
@@ -313,14 +326,25 @@ class JuraganFilm : MainAPI() {
     }
 
     private fun qualityOf(text: String?): Int {
-        // Resolusi "720 x 360": yang menentukan kualitas adalah tingginya
-        // (360), bukan lebarnya.
-        val height = text?.let {
+        // Resolusi "1280 x 544" (crop lebar): tingginya terpotong, jadi
+        // kualitas ditentukan lebarnya (1280 -> 720p, 640 -> 360p).
+        // Ambil yang tertinggi dari tafsiran lebar dan tinggi.
+        val dims = text?.let {
             Regex("""(\d{3,4})\s*[x\u00d7]\s*(\d{3,4})""").find(it)
-                ?.groupValues?.get(2)?.toIntOrNull()
         }
-        if (height != null) {
-            return when {
+        if (dims != null) {
+            val width = dims.groupValues[1].toIntOrNull() ?: 0
+            val height = dims.groupValues[2].toIntOrNull() ?: 0
+            val byWidth = when {
+                width >= 3840 -> Qualities.P2160.value
+                width >= 2560 -> Qualities.P1440.value
+                width >= 1920 -> Qualities.P1080.value
+                width >= 1280 -> Qualities.P720.value
+                width >= 854 -> Qualities.P480.value
+                width >= 640 -> Qualities.P360.value
+                else -> Qualities.Unknown.value
+            }
+            val byHeight = when {
                 height >= 2160 -> Qualities.P2160.value
                 height >= 1440 -> Qualities.P1440.value
                 height >= 1080 -> Qualities.P1080.value
@@ -329,6 +353,7 @@ class JuraganFilm : MainAPI() {
                 height >= 360 -> Qualities.P360.value
                 else -> Qualities.Unknown.value
             }
+            return maxOf(byWidth, byHeight)
         }
         return when {
         text == null -> Qualities.Unknown.value
@@ -468,8 +493,9 @@ class JuraganFilm : MainAPI() {
             } else {
                 listOf(embedUrl)
             }
+            var skipAttempts = false
             for (attempt in attempts) {
-                if (found) break
+                if (found || skipAttempts) break
                 runCatching {
                     if (attempt.contains("icefile.web.id")) {
                         // Jalur utama: tangkap request stream asli dari
@@ -478,10 +504,16 @@ class JuraganFilm : MainAPI() {
                         // 400 di luar pemutar (service worker pemutar
                         // yang menulis ulang request-nya), jadi link
                         // unseal loading terus di player perangkat.
-                        val caught = catchStream(attempt, data)
+                        val (caught, timedOut) = catchStream(attempt, data)
                         if (caught != null) {
+                            // Subtitle dari config tetap diambil walau
+                            // capture sukses; gagalnya tidak menggagalkan link.
+                            runCatching { loadIcefileSubtitles(attempt, data, subtitleCallback) }
                             counting(caught)
                         } else {
+                            // Timeout capture: langsung fallback, jangan
+                            // ulangi capture di host kedua.
+                            if (timedOut) skipAttempts = true
                             loadIcefile(attempt, data, subtitleCallback, counting)
                         }
                     } else {
@@ -509,8 +541,10 @@ class JuraganFilm : MainAPI() {
      * pemutar menulis ulang request media, jadi URL hasil tangkapan
      * inilah yang benar-benar bisa diputar player perangkat.
      */
-    private suspend fun catchStream(embedUrl: String, refererPage: String): ExtractorLink? {
-        val ctx = com.lagradost.cloudstream3.CommonActivity.activity ?: return null
+    // Pair(link, timedOut): timedOut membedakan timeout capture dari
+    // kegagalan lain agar host kedua tidak dicoba ulang.
+    private suspend fun catchStream(embedUrl: String, refererPage: String): Pair<ExtractorLink?, Boolean> {
+        val ctx = com.lagradost.cloudstream3.CommonActivity.activity ?: return null to false
         val found = CompletableDeferred<Pair<String, Map<String, String>>>()
         var webView: WebView? = null
         withContext(Dispatchers.Main) {
@@ -525,10 +559,22 @@ class JuraganFilm : MainAPI() {
                     ): WebResourceResponse? {
                         val url = request.url.toString()
                         val path = url.substringBefore('?').lowercase()
-                        val isMedia = (path.contains("/api/v1/media/") &&
-                            !path.endsWith(".webp") && !path.endsWith(".jpg") &&
-                            !path.endsWith(".png")) ||
-                            path.endsWith(".mp4") || path.endsWith(".m3u8")
+                        // Tolak audio/subtitle/segmen/config/gambar dan
+                        // iklan: hanya stream video utuh yang ditangkap.
+                        val rejected = listOf(
+                            ".m4a", ".aac", ".vtt", ".srt", ".ts", ".json",
+                            ".webp", ".jpg", ".jpeg", ".png", ".gif", ".svg"
+                        ).any { path.endsWith(it) } ||
+                            listOf(
+                                "doubleclick", "googlesyndication", "adservice",
+                                "adnxs", "adsystem"
+                            ).any { path.contains(it) } ||
+                            Regex("""(^|[/._-])(ads?|advert\w*|banner|promo|preroll)([/._-]|$)""")
+                                .containsMatchIn(path)
+                        val isMedia = !rejected && (
+                            path.contains("/api/v1/media/") ||
+                                path.endsWith(".mp4") || path.endsWith(".m3u8")
+                            )
                         if (isMedia && !found.isCompleted) {
                             val hdrs = (request.requestHeaders ?: emptyMap())
                                 .filterKeys {
@@ -548,7 +594,7 @@ class JuraganFilm : MainAPI() {
                                 "if(v){v.muted=true;var p=v.play();if(p)p.catch(function(){});}" +
                                 "var b=document.querySelector('#bigPlayBtn,.big-play,button[aria-label*=Play i]');" +
                                 "if(b)b.click();" +
-                                "},1500);setTimeout(function(){clearInterval(t);},30000);})();",
+                                "},1500);setTimeout(function(){clearInterval(t);},20000);})();",
                             null
                         )
                     }
@@ -556,28 +602,84 @@ class JuraganFilm : MainAPI() {
                 loadUrl(embedUrl, mapOf("Referer" to refererPage))
             }
         }
-        val caught = withTimeoutOrNull(45_000L) { found.await() }
+        val caught = withTimeoutOrNull(20_000L) { found.await() }
         withContext(Dispatchers.Main) {
             webView?.stopLoading()
             webView?.destroy()
             webView = null
         }
-        if (caught == null) return null
+        if (caught == null) return null to true
         val (streamUrl, hdrs) = caught
-        val isHls = streamUrl.substringBefore('?').lowercase().endsWith(".m3u8")
+        val streamPath = streamUrl.substringBefore('?')
+        val isHls = streamPath.lowercase().endsWith(".m3u8")
+        // Label kualitas dari path bila ada (mis. /720p/, _1080., 1280x544).
+        val qualityToken = Regex(
+            """(\d{3,4}\s*[x\u00d7]\s*\d{3,4}|(?:2160|1440|1080|720|480|360)p)""",
+            RegexOption.IGNORE_CASE
+        ).find(streamPath)?.groupValues?.get(1)
+            ?: Regex("""[/._-](2160|1440|1080|720|480|360)(?:[/._-]|$)""")
+                .find(streamPath)?.groupValues?.get(1)
+        val quality = qualityOf(qualityToken)
+        val label = if (quality == Qualities.Unknown.value) name else "$name ${quality}p"
+        // Header default di bawah hdrs tangkapan: hdrs menang, tetapi
+        // Referer/User-Agent tetap ada bila tangkapan tidak membawanya.
+        val mergedHeaders = linkedMapOf(
+            "Referer" to embedUrl,
+            "User-Agent" to (headers["user-agent"] ?: "")
+        )
+        for ((key, value) in hdrs) {
+            mergedHeaders.keys.firstOrNull { it.equals(key, ignoreCase = true) }
+                ?.let { mergedHeaders.remove(it) }
+            mergedHeaders[key] = value
+        }
         return newExtractorLink(
             name,
-            name,
+            label,
             streamUrl,
             type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
         ) {
+            this.quality = quality
             this.referer = embedUrl
-            this.headers = hdrs.ifEmpty {
-                mapOf(
-                    "Referer" to embedUrl,
-                    "User-Agent" to (headers["user-agent"] ?: "")
-                )
-            }
+            this.headers = mergedHeaders
+        } to false
+    }
+
+    // Subtitle saja dari config pemutar (untuk jalur capture sukses).
+    private suspend fun loadIcefileSubtitles(
+        embedUrl: String,
+        refererPage: String,
+        subtitleCallback: (SubtitleFile) -> Unit
+    ) {
+        val uri = URI(embedUrl)
+        val host = uri.host ?: return
+        val origin = "${uri.scheme}://$host"
+        val html = app.get(
+            embedUrl,
+            headers = headers + ("Referer" to refererPage),
+            interceptor = cfKiller,
+            timeout = 60L
+        ).text
+        val config = extractPlayerConfig(html) ?: return
+        emitConfigSubtitles(config, origin, subtitleCallback)
+    }
+
+    private fun emitConfigSubtitles(
+        config: JSONObject,
+        origin: String,
+        subtitleCallback: (SubtitleFile) -> Unit
+    ) {
+        val subtitles = config.optJSONArray("subtitles") ?: return
+        for (i in 0 until subtitles.length()) {
+            val sub = subtitles.optJSONObject(i) ?: continue
+            val subUrl = sub.optString("url").ifBlank { sub.optString("file") }
+            if (subUrl.isBlank()) continue
+            val label = sub.optString("label")
+                .ifBlank { sub.optString("language") }
+                .ifBlank { sub.optString("lang") }
+                .ifBlank { "Subtitle" }
+            subtitleCallback(
+                newSubtitleFile(label, if (subUrl.startsWith("http")) subUrl else origin + subUrl)
+            )
         }
     }
 
@@ -665,21 +767,7 @@ class JuraganFilm : MainAPI() {
         }
 
         // Subtitle lunak bila pemutar menyediakannya (umumnya hardsub).
-        val subtitles = config.optJSONArray("subtitles")
-        if (subtitles != null) {
-            for (i in 0 until subtitles.length()) {
-                val sub = subtitles.optJSONObject(i) ?: continue
-                val subUrl = sub.optString("url").ifBlank { sub.optString("file") }
-                if (subUrl.isBlank()) continue
-                val label = sub.optString("label")
-                    .ifBlank { sub.optString("language") }
-                    .ifBlank { sub.optString("lang") }
-                    .ifBlank { "Subtitle" }
-                subtitleCallback(
-                    newSubtitleFile(label, if (subUrl.startsWith("http")) subUrl else origin + subUrl)
-                )
-            }
-        }
+        emitConfigSubtitles(config, origin, subtitleCallback)
 
         if (challenge.isNotBlank() && playToken.isBlank()) {
             // Stream tanpa token menjawab 403; jangan kirim link mati.

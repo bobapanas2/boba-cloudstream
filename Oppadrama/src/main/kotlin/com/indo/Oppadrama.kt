@@ -31,6 +31,30 @@ class Oppadrama : MainAPI() {
             "Referer" to "$mainUrl/"
         )
 
+    // Ambil halaman situs dengan cek kode + challenge: halaman
+    // galat/verifikasi jangan diparse seolah katalog/detail.
+    private suspend fun fetchDoc(url: String): Document {
+        val res = app.get(url, headers = headers)
+        if (res.code >= 400) {
+            throw ErrorLoadingException(
+                "Oppadrama menjawab HTTP ${res.code}. Coba lagi sebentar lagi."
+            )
+        }
+        val doc = res.document
+        val title = doc.title().lowercase()
+        val challenge = listOf(
+            "just a moment", "attention required", "checking your browser",
+            "one moment", "mohon tunggu"
+        ).any { title.contains(it) } ||
+            res.text.lowercase().contains("cf-chl")
+        if (challenge) {
+            throw ErrorLoadingException(
+                "Oppadrama masih tertahan verifikasi Cloudflare. Coba lagi sebentar lagi."
+            )
+        }
+        return doc
+    }
+
     // Parameter kosong (status=&type=) dibuang: bentuk query itu membuat
     // pagination situs rusak (halaman 2 sama dengan halaman 1).
     override val mainPage = mainPageOf(
@@ -54,12 +78,15 @@ class Oppadrama : MainAPI() {
     private val cardSelector = ".listupd article.bs, article.bs, .listupd .bsx"
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val doc = app.get(pageUrl(request.data, page), headers = headers).document
-        // Baris Rilisan Terbaru hanya dari blok .latesthome; tanpa scope
-        // ini blok Rekomendasi di bawahnya ikut tercampur.
+        val doc = fetchDoc(pageUrl(request.data, page))
+        // Baris Rilisan Terbaru hanya dari blok .latesthome PERTAMA;
+        // blok Rekomendasi di bawahnya juga .latesthome, memilih
+        // semuanya mencampur keduanya (45 kartu).
         val cards = if (request.data.trimEnd('/') == mainUrl) {
-            doc.select(".latesthome article.bs, .releases.latesthome article.bs")
-                .ifEmpty { doc.select(cardSelector) }
+            doc.selectFirst(".latesthome, .releases.latesthome")
+                ?.select("article.bs")
+                ?.takeIf { it.isNotEmpty() }
+                ?: doc.select(cardSelector)
         } else {
             doc.select(cardSelector)
         }
@@ -76,7 +103,7 @@ class Oppadrama : MainAPI() {
 
     override suspend fun search(query: String): List<SearchResponse> {
         val q = java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        val doc = app.get("$mainUrl/?s=$q", headers = headers).document
+        val doc = fetchDoc("$mainUrl/?s=$q")
         val words = query.lowercase().split(Regex("""[^a-z0-9]+"""))
             .filter { it.length >= 2 }
         // Situs mengembalikan rekomendasi tak relevan bila katalognya tidak
@@ -173,21 +200,28 @@ class Oppadrama : MainAPI() {
     private fun episodeLinks(doc: Document) = doc.select(".eplister li a[href], .episodelist li a[href], ul.clstyle li a[href]")
 
     override suspend fun load(url: String): LoadResponse {
-        var doc = app.get(url, headers = headers).document
+        var doc = fetchDoc(url)
 
         // Home cards point at an episode or movie post; its "Semua Episode" link leads to the
         // series page, which holds the full episode list and the show's details.
         if (!url.contains("/series/")) {
             doc.selectFirst(".nvs.nvsc a[href*='/series/'], #singlepisode .headlist a[href*='/series/']")
                 ?.attr("href")?.let { fixUrlNull(it) }
-                ?.let { seriesUrl -> runCatching { app.get(seriesUrl, headers = headers).document }.getOrNull() }
+                ?.let { seriesUrl -> runCatching { fetchDoc(seriesUrl) }.getOrNull() }
                 ?.let { doc = it }
         }
 
-        val rawTitle = doc.selectFirst("h1.entry-title, h1")?.text()?.trim()
-            ?: doc.selectFirst("meta[property='og:title']")?.attr("content")
+        val rawTitle = doc.selectFirst("h1.entry-title, h1")?.text()?.trim()?.ifBlank { null }
+            ?: doc.selectFirst("meta[property='og:title']")?.attr("content")?.ifBlank { null }
             ?: name
         val title = cleanTitle(rawTitle)
+        if (title.isBlank() || title.equals(name, ignoreCase = true)) {
+            // Jangan lanjut sampai episode palsu dibuat dari
+            // halaman galat/verifikasi.
+            throw ErrorLoadingException(
+                "Detail Oppadrama tidak terbaca dari server. Coba lagi sebentar lagi."
+            )
+        }
         val poster = doc.selectFirst(".bigcontent .thumb img, .thumb img")?.imageUrl()
             ?: doc.selectFirst("meta[property='og:image']")?.attr("content")
         val plot = doc.selectFirst(".entry-content[itemprop=description], .synp .entry-content, .entry-content")?.text()?.trim()
@@ -559,7 +593,7 @@ class Oppadrama : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val doc = app.get(data, headers = headers).document
+        val doc = fetchDoc(data)
         val embeds = linkedSetOf<String>()
 
         doc.select("#embed_holder iframe, #pembed iframe, .player-embed iframe, .video-content iframe").forEach {

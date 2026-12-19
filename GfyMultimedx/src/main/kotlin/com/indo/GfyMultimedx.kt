@@ -67,6 +67,11 @@ class GfyMultimedx : MainAPI() {
         // page 2), so home is a single page.
         val isHome = request.data.trimEnd('/') == mainUrl
         if (isHome) {
+            if (items.isEmpty() && page <= 1) {
+                throw ErrorLoadingException(
+                    "Beranda GfyMultimedx kosong dari situs. Coba lagi sebentar lagi."
+                )
+            }
             return newHomePageResponse(request.name, items, hasNext = false)
         }
         if (items.isEmpty() && page <= 1) {
@@ -122,8 +127,10 @@ class GfyMultimedx : MainAPI() {
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
         val url = "$mainUrl/cari?q=$encoded"
-        val doc = app.get(url, headers = headers).document
-        val items = doc.select("a.web-media-link, article.movie-card > a[href]")
+        val doc = app.get(url, headers = getAuthHeaders()).document
+        val items = doc.select(
+            "a.result-card, a.web-media-link, article.movie-card > a[href]"
+        )
             .mapNotNull { toSearchResponse(it) }
             .distinctBy { it.url }
         TmdbHelper.enrichCards(items)
@@ -540,7 +547,12 @@ class GfyMultimedx : MainAPI() {
                         when {
                             isHls -> {
                                 val m3u8Links = runCatching {
-                                    M3u8Helper.generateM3u8(this.name, streamUrl, mainUrl)
+                                    M3u8Helper.generateM3u8(
+                                        source = this.name,
+                                        streamUrl = streamUrl,
+                                        referer = data,
+                                        headers = streamHeaders(reqHeaders)
+                                    )
                                 }.getOrDefault(emptyList())
                                 if (m3u8Links.isNotEmpty()) {
                                     m3u8Links.forEach { counting(it) }
@@ -623,8 +635,9 @@ class GfyMultimedx : MainAPI() {
             }
         }
 
-        // 3. Fallback: check for iframes (never the trailer).
-        doc.select("iframe.external-embed, .player iframe, iframe[src]")
+        // 3. Fallback: check for iframes (never the trailer), hanya
+        // bila stream belum ketemu agar tidak dobel/asing.
+        if (!foundStream) doc.select("iframe.external-embed, .player iframe, iframe[src]")
             .mapNotNull { fixUrlNull(it.attr("src").ifBlank { it.attr("data-src") }) }
             .distinct()
             .forEach { src ->

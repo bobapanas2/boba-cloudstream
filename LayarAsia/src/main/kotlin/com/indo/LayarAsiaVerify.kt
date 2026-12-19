@@ -46,6 +46,16 @@ object LayarAsiaVerify {
         }
     }
 
+    /** Host tempat cookie verifikasi diterbitkan, bila tercatat. */
+    fun savedHost(context: Context?): String? {
+        if (context == null) return null
+        return try {
+            prefs(context).getString(KEY_HOST, null)?.ifBlank { null }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun clear(context: Context) {
         val savedHost = prefs(context).getString(KEY_HOST, null)
         prefs(context).edit()

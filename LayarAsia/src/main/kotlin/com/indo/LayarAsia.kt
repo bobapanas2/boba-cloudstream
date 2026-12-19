@@ -66,9 +66,27 @@ class LayarAsia : MainAPI() {
         resolvedMainUrl?.let { return it }
         val found = runCatching {
             val html = app.get("https://layarasia.site/", timeout = 15L).text
-            // Host terbanyak, bukan pertama: portal juga memuat
-            // tautan episode ke host lama.
-            Regex("""https://(server-\d+\.layar\.asia)""").findAll(html)
+            val hostPattern = Regex("""server-\d+\.layar\.asia""")
+            fun hostIn(value: String?): String? =
+                value?.let { hostPattern.find(it)?.value }
+            // Petunjuk eksplisit portal didahulukan: hitungan
+            // kemunculan bisa seri (mis. 10:10 host lama vs baru)
+            // dan maxBy memilih yang pertama, bukan yang aktif.
+            val doc = Jsoup.parse(html)
+            val refresh = doc.selectFirst("meta[http-equiv=refresh]")
+                ?.attr("content")
+                ?.let {
+                    Regex("""(?i)url\s*=\s*['"]?([^'";\s]+)""")
+                        .find(it)?.groupValues?.getOrNull(1)
+                }
+            val explicit = hostIn(doc.selectFirst("link[rel=canonical]")?.attr("href"))
+                ?: hostIn(doc.selectFirst("meta[property='og:url']")?.attr("content"))
+                ?: hostIn(refresh)
+                ?: hostIn(
+                    Regex("""(?i)newDomain\s*[:=]\s*['"]([^'"]+)['"]""")
+                        .find(html)?.groupValues?.getOrNull(1)
+                )
+            explicit ?: Regex("""https://(server-\d+\.layar\.asia)""").findAll(html)
                 .map { it.groupValues[1] }
                 .groupingBy { it }.eachCount()
                 .maxByOrNull { it.value }?.key
@@ -97,9 +115,14 @@ class LayarAsia : MainAPI() {
         // 1) Cookie verifikasi manual dari pengaturan plugin
         //    (tools centang Cloudflare), dengan UA WebView yang sama
         //    persis karena cf_clearance terikat UA + IP.
-        val manual = LayarAsiaVerify.saved(
-            com.lagradost.cloudstream3.CommonActivity.activity
-        )
+        val activity = com.lagradost.cloudstream3.CommonActivity.activity
+        // cf_clearance terikat host penerbitnya: cookie host lama
+        // (sebelum rotasi) jangan dipakai ke host aktif.
+        val manual = LayarAsiaVerify.saved(activity)?.takeIf {
+            hostOf(LayarAsiaVerify.savedHost(activity).orEmpty()) ==
+                hostOf(ensureMainUrl())
+        }
+        var manualDead = false
         if (manual != null) {
             val res = runCatching {
                 app.get(
@@ -112,30 +135,29 @@ class LayarAsia : MainAPI() {
                 )
             }.getOrNull()
             if (res != null && !isChallenge(res.text)) return res.code to res.text
-            // Cookie manual mati (kedaluwarsa/IP berubah): coba jalur
-            // polos singkat, lalu gagal cepat dengan arahan centang
-            // ulang. Jangan bakar 2x60 detik killer per seksi sampai
-            // beranda gelap skeleton tanpa pesan.
+            // Cookie manual mati (kedaluwarsa/IP berubah) tidak boleh
+            // memblokir jalur lain: coba polos singkat, lalu lanjut
+            // ke killer di bawah; arahan centang ulang hanya bila
+            // semua jalur gagal.
             val plainRetry = runCatching {
                 app.get(target, headers = reqHeaders, timeout = 15L)
             }.getOrNull()
             if (plainRetry != null && !isChallenge(plainRetry.text)) {
                 return plainRetry.code to plainRetry.text
             }
-            throw ErrorLoadingException(
-                "Verifikasi Cloudflare LayarAsia kedaluwarsa atau jaringan berubah. " +
-                    "Centang ulang sekali di Extensions > LayarAsia > tombol " +
-                    "pengaturan (\u2699) > Centang verifikasi Cloudflare, lalu buka lagi."
-            )
+            manualDead = true
         }
         // 2) Jalur polos tanpa killer (pola repo ekstensi lain yang
         //    masih mencantumkan LayarAsia): di jaringan Indonesia
         //    request biasa sering lolos tanpa challenge sama sekali,
         //    sedangkan WebView killer bisa macet di challenge.
-        val plain = runCatching {
-            app.get(target, headers = reqHeaders, timeout = 30L)
-        }.getOrNull()
-        if (plain != null && !isChallenge(plain.text)) return plain.code to plain.text
+        //    Dilewati bila polos singkat di atas sudah dicoba.
+        if (!manualDead) {
+            val plain = runCatching {
+                app.get(target, headers = reqHeaders, timeout = 30L)
+            }.getOrNull()
+            if (plain != null && !isChallenge(plain.text)) return plain.code to plain.text
+        }
         // 3) Terakhir jalur otomatis CloudflareKiller.
         var last: Pair<Int, String>? = null
         for (attempt in 1..2) {
@@ -147,17 +169,32 @@ class LayarAsia : MainAPI() {
             if (attempt < 2) delay(2_000L)
         }
         throw ErrorLoadingException(
-            "LayarAsia masih tertahan verifikasi Cloudflare. " +
-                "Buka Extensions > LayarAsia > tombol pengaturan (\u2699), " +
-                "centang verifikasinya sekali, lalu coba lagi."
+            if (manualDead) {
+                "Verifikasi Cloudflare LayarAsia kedaluwarsa atau jaringan berubah. " +
+                    "Centang ulang sekali di Extensions > LayarAsia > tombol " +
+                    "pengaturan (\u2699) > Centang verifikasi Cloudflare, lalu buka lagi."
+            } else {
+                "LayarAsia masih tertahan verifikasi Cloudflare. " +
+                    "Buka Extensions > LayarAsia > tombol pengaturan (\u2699), " +
+                    "centang verifikasinya sekali, lalu coba lagi."
+            }
         )
     }
 
     private suspend fun fetchText(url: String, reqHeaders: Map<String, String> = headers): String =
         fetchResponse(url, reqHeaders).second
 
-    private suspend fun fetchDoc(url: String): Document =
-        Jsoup.parse(fetchText(url), url)
+    private suspend fun fetchDoc(url: String): Document {
+        val (code, html) = fetchResponse(url)
+        // 404 dibiarkan ke pemanggil (judul fallback di load akan
+        // throw); kode galat lain jangan diparse seolah detail.
+        if (code >= 400 && code != 404) {
+            throw ErrorLoadingException(
+                "LayarAsia menjawab HTTP $code. Coba lagi sebentar lagi."
+            )
+        }
+        return Jsoup.parse(html, url)
+    }
 
     // Bentuk query /series/?... adalah jalur arsip tema ini yang
     // terbukti; jalur /genres/<slug>/ tebakan lama bisa 404.
@@ -204,6 +241,11 @@ class LayarAsia : MainAPI() {
         val url = "${ensureMainUrl()}/?s=$encoded"
         val (code, html) = fetchResponse(url)
         if (code == 404) return emptyList()
+        if (code >= 400) {
+            throw ErrorLoadingException(
+                "Pencarian LayarAsia menjawab HTTP $code. Coba lagi sebentar lagi."
+            )
+        }
         val doc = Jsoup.parse(html, url)
         val items = doc.select("article.bs, .listupd article, .film-item")
             .mapNotNull { toSearchResponse(it) }
@@ -244,9 +286,10 @@ class LayarAsia : MainAPI() {
     // manual + UA WebView yang sama, kalau tidak gambar ditolak
     // dan kartu tampil placeholder abu-abu.
     private fun posterHeaders(): Map<String, String> {
-        val manual = LayarAsiaVerify.saved(
-            com.lagradost.cloudstream3.CommonActivity.activity
-        )
+        val activity = com.lagradost.cloudstream3.CommonActivity.activity
+        val manual = LayarAsiaVerify.saved(activity)?.takeIf {
+            hostOf(LayarAsiaVerify.savedHost(activity).orEmpty()) == hostOf(mainUrl)
+        }
         return if (manual != null) {
             mapOf(
                 "Referer" to "$mainUrl/",
@@ -323,10 +366,15 @@ class LayarAsia : MainAPI() {
             }
         }
 
-        val rawTitle = doc.selectFirst("h1.entry-title, h1")?.text()
-            ?: doc.selectFirst("meta[property='og:title']")?.attr("content")
+        val rawTitle = doc.selectFirst("h1.entry-title, h1")?.text()?.ifBlank { null }
+            ?: doc.selectFirst("meta[property='og:title']")?.attr("content")?.ifBlank { null }
             ?: name
         val title = cleanTitle(rawTitle)
+        if (title.isBlank() || title.equals(name, ignoreCase = true)) {
+            throw ErrorLoadingException(
+                "Detail LayarAsia tidak terbaca dari server. Coba lagi sebentar lagi."
+            )
+        }
 
         val poster = doc.selectFirst(".thumb img, .poster img")?.posterAttr()
             ?: doc.selectFirst("meta[property='og:image']")?.attr("content")?.ifBlank { null }
@@ -387,7 +435,12 @@ class LayarAsia : MainAPI() {
                     this.season = seasonNum
                     this.episode = epNum
                 }
-            }.distinctBy { (it.season ?: 1) to (it.episode ?: -1) }
+            }.distinctBy {
+                // Nomor null: kunci URL, bukan -1 yang menelan semua
+                // episode tanpa nomor dalam satu musim jadi satu.
+                if (it.episode != null) "s${it.season ?: 1}e${it.episode}"
+                else "url:${it.data}"
+            }
                 .sortedWith(
                     compareBy(
                         { it.season ?: 1 },

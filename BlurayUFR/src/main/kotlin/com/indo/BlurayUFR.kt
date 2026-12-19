@@ -46,6 +46,11 @@ class BlurayUFR : MainAPI() {
             delay(3500)
             resp = app.get(url, headers = headers, cookies = resp.cookies)
             if (resp.code == 404) return null
+            if (isInterstitial(resp.text)) {
+                throw com.lagradost.cloudstream3.ErrorLoadingException(
+                    "Situs BlurayUFR sedang menampilkan halaman verifikasi. Coba lagi sebentar lagi."
+                )
+            }
         }
         return resp.document
     }
@@ -283,10 +288,9 @@ class BlurayUFR : MainAPI() {
         ).firstOrNull { !inSidebar(it) }?.attr("src")?.let { src ->
             Regex("""embed/([A-Za-z0-9_-]{6,})""").find(src)?.groupValues?.getOrNull(1)
                 ?.let { "https://www.youtube.com/watch?v=$it" }
-        } ?: doc.select(
-            "article a.gmr-trailer-popup[href], .entry-content a.gmr-trailer-popup[href], " +
-                ".gmr-moviedata a.gmr-trailer-popup[href]"
-        ).firstOrNull { !inSidebar(it) }?.attr("href")?.ifBlank { null }
+        }
+        // Popup trailer tidak dipakai: grid related di artikel memuat
+        // popup trailer film lain. Cuplikan dari TMDB (utama).
 
         val recommendations = doc.select("article.item, .gmr-related-post article")
             .mapNotNull { toSearchResponse(it) }
@@ -687,6 +691,13 @@ class BlurayUFR : MainAPI() {
             wantedEmbed != null -> sameHostEmbeds(doc)
                 .getOrNull(wantedEmbed - 1)?.let { listOf(it) }
             else -> null
+        }
+        if ((wantedEpisode != null || wantedEmbed != null) && scopedEmbeds.isNullOrEmpty()) {
+            // Embed episode yang diminta tidak ketemu; jangan putar
+            // embed episode lain.
+            throw com.lagradost.cloudstream3.ErrorLoadingException(
+                "Pemutar episode ini tidak ditemukan di BlurayUFR."
+            )
         }
         if (scopedEmbeds != null) {
             iframeUrls.addAll(scopedEmbeds)

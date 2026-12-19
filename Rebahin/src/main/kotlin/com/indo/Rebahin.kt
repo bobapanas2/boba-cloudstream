@@ -414,7 +414,7 @@ class Rebahin : MainAPI() {
 
         if (postId != null) {
             for (tab in tabs) {
-                runCatching {
+                try {
                     val html = fetchText(
                         "$mainUrl/wp-admin/admin-ajax.php",
                         reqHeaders = headers + mapOf(
@@ -435,6 +435,11 @@ class Rebahin : MainAPI() {
                         .map { it.groupValues[1].replace("&amp;", "&") }
                         .filter { it.startsWith("http") && !it.contains("youtube.com") }
                         .forEach { embeds.add(it) }
+                } catch (e: ErrorLoadingException) {
+                    // Error Cloudflare diteruskan apa adanya, tidak
+                    // ditelan jadi daftar embed kosong/false.
+                    if (e.message?.contains("Cloudflare", true) == true) throw e
+                } catch (_: Exception) {
                 }
             }
         }
@@ -668,29 +673,64 @@ class Rebahin : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         // Gagal mengambil embed dilaporkan jujur sebagai false,
-        // bukan diam-diam tanpa hasil atau melempar error.
-        val embeds = runCatching { fetchEmbeds(data) }.getOrNull()
-            ?: return false
+        // kecuali tertahan Cloudflare: error itu diteruskan apa
+        // adanya, tidak ditelan jadi false generik.
+        val embeds = try {
+            fetchEmbeds(data)
+        } catch (e: ErrorLoadingException) {
+            if (e.message?.contains("Cloudflare", true) == true) throw e
+            return false
+        } catch (_: Exception) {
+            return false
+        }
         if (embeds.isEmpty()) return false
         // Server abyss/hydrax paling bisa diandalkan: coba duluan.
-        val ordered = embeds.sortedByDescending {
-            it.contains("abyssplayer") || it.contains("hydrax") ||
-                it.contains("abysscdn") || it.contains("playhydrax")
+        fun isAbyss(embed: String): Boolean =
+            embed.contains("abyssplayer") || embed.contains("hydrax") ||
+                embed.contains("abysscdn") || embed.contains("playhydrax")
+        val ordered = embeds.sortedByDescending { isAbyss(it) }
+        // Link/subtitle yang sama dari server berbeda hanya dikirim
+        // sekali.
+        var foundCount = 0
+        val seenLinks = mutableSetOf<String>()
+        val counting: (ExtractorLink) -> Unit = { link ->
+            if (seenLinks.add(link.url)) {
+                foundCount++
+                callback(link)
+            }
         }
-        var found = false
-        val counting: (ExtractorLink) -> Unit = { found = true; callback(it) }
+        val seenSubtitles = mutableSetOf<String>()
+        val dedupSubtitles: (SubtitleFile) -> Unit = { subtitle ->
+            if (seenSubtitles.add(subtitle.url)) subtitleCallback(subtitle)
+        }
+        // Berhenti sesudah abyss sukses; server lain maks 2 yang
+        // sukses. Server yang gagal tidak dihitung, server
+        // berikutnya tetap dicoba.
+        var successfulServers = 0
         for (embed in ordered) {
-            runCatching {
+            if (successfulServers >= 2) break
+            val before = foundCount
+            try {
                 when {
                     embed.contains("abyssplayer") || embed.contains("hydrax") || embed.contains("abysscdn") ->
-                        extractAbyss(embed, data, subtitleCallback, counting)
+                        extractAbyss(embed, data, dedupSubtitles, counting)
                     embed.contains("morencius") || embed.contains("minochinos") ||
                         embed.contains("vidhide") || embed.contains("luplaylu") ->
                         extractVidhide(embed, counting)
-                    else -> loadExtractor(embed, data, subtitleCallback, counting)
+                    else -> loadExtractor(embed, data, dedupSubtitles, counting)
                 }
+            } catch (e: ErrorLoadingException) {
+                if (e.message?.contains("Cloudflare", true) == true) {
+                    if (foundCount == 0) throw e
+                    break
+                }
+            } catch (_: Exception) {
+            }
+            if (foundCount > before) {
+                successfulServers++
+                if (isAbyss(embed)) break
             }
         }
-        return found
+        return foundCount > 0
     }
 }

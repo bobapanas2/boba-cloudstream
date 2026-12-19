@@ -82,6 +82,11 @@ class DrakorKita : MainAPI() {
         val items = doc.select("a.poster[href*=/detail/]")
             .mapNotNull { toSearchResponse(it, isMovieSection) }
             .distinctBy { it.url }
+        if (items.isEmpty() && page <= 1) {
+            throw ErrorLoadingException(
+                "Katalog DrakorKita kosong dari situs. Coba lagi sebentar lagi."
+            )
+        }
         return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
     }
 
@@ -125,7 +130,10 @@ class DrakorKita : MainAPI() {
         }
         // Card type/rating when the card carries them; the section
         // guess is only a fallback (search cards were all series).
-        val typeText = element.selectFirst("span.type, .type")?.text()?.trim().orEmpty()
+        // Tipe ada di class span (class="type TV"/"type Movie"),
+        // teksnya durasi; baca class dulu, teks hanya cadangan.
+        val typeEl = element.selectFirst("span.type, .type")
+        val typeText = (typeEl?.className().orEmpty() + " " + typeEl?.text().orEmpty()).trim()
         val cardIsMovie = when {
             typeText.contains("movie", ignoreCase = true) -> true
             typeText.contains("tv", ignoreCase = true) ||

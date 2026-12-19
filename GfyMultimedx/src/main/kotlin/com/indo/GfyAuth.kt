@@ -186,27 +186,50 @@ object GfyAuth {
         val dialog = AlertDialog.Builder(context)
             .setTitle("Login GfyMultimedx di halaman situs")
             .setView(webView)
-            .setPositiveButton("Sudah login, simpan sesi") { _, _ ->
-                val cookies = CookieManager.getInstance().getCookie(MAIN_URL)
-                if (!cookies.isNullOrBlank() && cookies.contains("laravel-session")) {
+            .setPositiveButton("Sudah login, simpan sesi", null)
+            .setNegativeButton("Batal", null)
+            .create()
+        dialog.setOnDismissListener { webView.destroy() }
+        dialog.show()
+        // Cookie laravel-session juga ada untuk pengunjung anonim,
+        // jadi verifikasi dulu halaman benar-benar sudah masuk
+        // (bukan halaman masuk, ada penanda keluar/akun) sebelum
+        // sesi disimpan; belum masuk = dialog tetap terbuka.
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+            val cookies = CookieManager.getInstance().getCookie(MAIN_URL)
+            val url = webView.url.orEmpty()
+            if (cookies.isNullOrBlank() || !cookies.contains("laravel-session") ||
+                url.contains("/akun/masuk")
+            ) {
+                Toast.makeText(
+                    context,
+                    "Belum terdeteksi masuk. Selesaikan login di halaman situs dulu.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@setOnClickListener
+            }
+            webView.evaluateJavascript(
+                "(function(){var t=document.body?document.body.innerText:'';" +
+                    "return /keluar|logout|profil|akun saya/i.test(t);})()"
+            ) { result ->
+                if (result == "true") {
                     val editor = prefs(context).edit()
                         .putString(KEY_SESSION, cookies)
                         .putString(KEY_SESSION_UA, webView.settings.userAgentString ?: "")
                         .putLong(KEY_SAVED_AT, System.currentTimeMillis())
                     LEGACY_KEYS.forEach { editor.remove(it) }
                     editor.apply()
+                    dialog.dismiss()
                     onDone("Sesi login dari halaman situs tersimpan. Detail dan putar sekarang terbuka.")
                 } else {
-                    onDone(
-                        "Cookie sesi belum ditemukan. Selesaikan login di halaman situs " +
-                            "sampai benar-benar masuk, lalu coba lagi."
-                    )
+                    Toast.makeText(
+                        context,
+                        "Belum terdeteksi masuk. Selesaikan login sampai halaman akun/beranda terbuka.",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
-            .setNegativeButton("Batal", null)
-            .create()
-        dialog.setOnDismissListener { webView.destroy() }
-        dialog.show()
+        }
         webView.loadUrl("$MAIN_URL/akun/masuk")
     }
 }

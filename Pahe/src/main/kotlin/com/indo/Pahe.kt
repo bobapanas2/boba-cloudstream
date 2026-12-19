@@ -60,6 +60,21 @@ class Pahe : MainAPI() {
         .trim()
         .replace(Regex("""\s+"""), " ")
 
+    // Series hanya bila ada penanda musim/episode bernomor. Kata
+    // "Complete"/"Season"/"Episode" polos bisa bagian judul film
+    // ("A Complete Unknown", "Season of the Witch").
+    private fun isSeriesTitle(rawTitle: String): Boolean =
+        Regex(
+            """\b(?:Season|Episode)\s*#?\s*\d|\bS\d{1,2}E\d{1,3}\b|\b\d{1,3}\s+Eps\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(rawTitle)
+
+    private fun seasonOf(rawTitle: String): Int? =
+        Regex("""\bSeason\s*(\d+)""", RegexOption.IGNORE_CASE)
+            .find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: Regex("""\bS(\d{1,2})E\d{1,3}\b""", RegexOption.IGNORE_CASE)
+                .find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
     // -------------------------------------------------------------------------
     // List parsing
     // -------------------------------------------------------------------------
@@ -77,9 +92,7 @@ class Pahe : MainAPI() {
                 ?.ifBlank { null }
         )
 
-        val isSeries = rawTitle.contains("Season", true) ||
-            rawTitle.contains("Episode", true) ||
-            rawTitle.contains("Complete", true)
+        val isSeries = isSeriesTitle(rawTitle)
 
         // Tahun dari judul: utamakan "(2024)", cadangan tahun polos tepat
         // sebelum token kualitas ("Judul 2024 1080p ...").
@@ -100,7 +113,10 @@ class Pahe : MainAPI() {
                 .ifBlank { title }
         }
 
-        val dedupeKey = "${normalizeTitle(title)}|${year ?: 0}|${if (isSeries) "tv" else "movie"}"
+        // Nomor musim ikut kunci: musim berbeda dari judul yang sama
+        // (mis. Tulsa King Season 1-4) bukan duplikat satu kartu.
+        val dedupeKey = "${normalizeTitle(title)}|${year ?: 0}|" +
+            "${if (isSeries) "tv" else "movie"}|s${seasonOf(rawTitle) ?: 0}"
         val response = if (isSeries) {
             newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
                 this.posterUrl = poster
@@ -134,7 +150,7 @@ class Pahe : MainAPI() {
         val home = listNodes(doc).mapNotNull { parseListItem(it) }
             .distinctBy { it.second }
             .map { it.first }
-        return newHomePageResponse(request.name, home, hasNext = home.isNotEmpty() && page < 50)
+        return newHomePageResponse(request.name, home, hasNext = home.isNotEmpty())
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
@@ -151,15 +167,20 @@ class Pahe : MainAPI() {
     private fun cleanTitle(text: String): String = text
         .replace(
             Regex(
-                "\\b(480p|720p|1080p|2160p|4K|BluRay|WEB[- ]?DL|WEB[- ]?HD|WEBRip|HDTV|HDRip|x264|x265|HEVC|Complete)\\b.*",
+                "\\b(480p|720p|1080p|2160p|4K|BluRay|WEB[- ]?DL|WEB[- ]?HD|WEBRip|HDTV|HDRip|x264|x265|HEVC)\\b.*",
                 RegexOption.IGNORE_CASE
             ),
             ""
         )
         // "Judul Season 2" -> "Judul" (musimnya dibaca terpisah untuk episode).
+        // "Season" tanpa angka bagian judul, tidak dipotong.
         .replace(Regex("\\bSeason\\s*\\d+\\b.*", RegexOption.IGNORE_CASE), "")
         // Tahun dalam kurung di ujung: "Judul (2024)" -> "Judul".
         .replace(Regex("\\s*\\((?:19|20)\\d{2}\\)\\s*$"), "")
+        // "Complete" hanya penanda rilis bila di ujung judul bersih
+        // ("Judul Complete"); di tengah judul ia bagian judul film
+        // ("A Complete Unknown") dan tidak boleh memotong judul.
+        .replace(Regex("\\s+Complete\\s*$", RegexOption.IGNORE_CASE), "")
         .replace(Regex("\\s{2,}"), " ")
         .trim(' ', '-', '\u2013', '\u2014')
 
@@ -263,13 +284,10 @@ class Pahe : MainAPI() {
                 videoId?.let { "https://www.youtube.com/watch?v=$it" }
             }
 
-        val isSeries = rawTitle.contains("Season", true) ||
-            rawTitle.contains("Episode", true) ||
-            rawTitle.contains("Complete", true)
+        val isSeries = isSeriesTitle(rawTitle)
 
         // Musim dari judul ("... Season 2 ..."), default musim 1.
-        val seasonNo = Regex("""Season\s*(\d+)""", RegexOption.IGNORE_CASE)
-            .find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
+        val seasonNo = seasonOf(rawTitle) ?: 1
 
         val blocks = doc.select("div.box-inner-block")
         val episodes = mutableListOf<Episode>()
@@ -286,47 +304,69 @@ class Pahe : MainAPI() {
             RegexOption.IGNORE_CASE
         )
         val batchRegex = Regex("""\b(\d{1,3})\s+Eps\b""", RegexOption.IGNORE_CASE)
-        fun addEpisode(epNum: Int) {
+        fun addEpisode(epNum: Int, season: Int) {
             if (epNum !in 1..500) return
-            // Data beda per episode (url#ep=N) supaya tiap episode
+            // Data beda per (musim, episode) supaya tiap episode
             // tercatat sebagai entri sendiri, bukan URL yang sama semua.
             episodes.add(
-                newEpisode("$url#ep=$epNum") {
+                newEpisode("$url#s=$season&ep=$epNum") {
                     this.name = "Episode $epNum"
-                    this.season = seasonNo
+                    this.season = season
                     this.episode = epNum
                 }
             )
         }
+        // Halaman multi-musim: musim dibaca per blok unduhan
+        // ("Season 2 Episode 1 ...", "S02E01", atau blok judul musim
+        // yang berlaku untuk blok-blok sesudahnya), bukan hanya dari
+        // judul halaman.
+        var currentSeason = seasonNo
         blocks.forEach { block ->
             val blockText = block.text()
-            val range = epRangeRegex.find(blockText)
-            val single = if (range == null) epStartRegex.find(blockText) else null
+            seasonOf(blockText)?.let { currentSeason = it }
+            val sxe = Regex("""^\s*S(\d{1,2})E(\d{1,3})\b""", RegexOption.IGNORE_CASE)
+                .find(blockText)
+            if (sxe != null) {
+                sxe.groupValues[1].toIntOrNull()?.let { currentSeason = it }
+            }
+            // Awalan "Season N" dibuang agar pola episode di awal
+            // blok tetap cocok.
+            val epText = blockText.replace(
+                Regex("""^\s*Season\s*\d+\s*[-\u2013:]?\s*""", RegexOption.IGNORE_CASE),
+                ""
+            )
+            val range = epRangeRegex.find(epText)
+            val single = if (range == null) epStartRegex.find(epText) else null
             when {
                 range != null -> {
                     val from = range.groupValues[1].toIntOrNull()
                     val to = range.groupValues[2].toIntOrNull()
                     if (from != null && to != null && to >= from && to - from <= 200) {
-                        for (ep in from..to) addEpisode(ep)
+                        for (ep in from..to) addEpisode(ep, currentSeason)
                     }
                 }
                 single != null -> {
-                    single.groupValues[1].toIntOrNull()?.let { addEpisode(it) }
+                    single.groupValues[1].toIntOrNull()?.let { addEpisode(it, currentSeason) }
+                }
+                sxe != null -> {
+                    sxe.groupValues[2].toIntOrNull()?.let { addEpisode(it, currentSeason) }
                 }
                 else -> {
                     // Batch lengkap "16 Eps" tanpa rincian per episode:
                     // buat placeholder episode 1..N.
-                    val batch = batchRegex.find(blockText)
+                    val batch = batchRegex.find(epText)
                         ?.groupValues?.getOrNull(1)?.toIntOrNull()
                     if (batch != null && batch in 2..200) {
-                        for (ep in 1..batch) addEpisode(ep)
+                        for (ep in 1..batch) addEpisode(ep, currentSeason)
                     }
                 }
             }
         }
         val sortedEpisodes = episodes
-            .distinctBy { it.episode ?: it.data }
-            .sortedBy { it.episode ?: Int.MAX_VALUE }
+            .distinctBy { "${it.season ?: seasonNo}|${it.episode ?: it.data}" }
+            .sortedWith(
+                compareBy({ it.season ?: seasonNo }, { it.episode ?: Int.MAX_VALUE })
+            )
 
         if (sortedEpisodes.isNotEmpty() || isSeries) {
             val response = newTvSeriesLoadResponse(title, url, TvType.TvSeries, sortedEpisodes) {

@@ -101,26 +101,39 @@ class Idlix : MainAPI() {
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         ensureMainUrl()
-        // A Cloudflare 403 (or any failure) answers empty, not a crash.
-        val sections = listOfNotNull(
+        val results = listOf(
             getApiSection("Movies", page, "api/movies"),
             getApiSection("TV Series", page, "api/series"),
         )
+        val sections = results.mapNotNull { it.first }
+        if (sections.isEmpty() && page <= 1) {
+            val detail = results.mapNotNull { it.second }.distinct().joinToString(", ")
+            throw ErrorLoadingException(
+                "Katalog Idlix gagal dimuat" +
+                    (if (detail.isNotBlank()) " ($detail)" else " (kosong dari server)") +
+                    ". Coba lagi sebentar lagi."
+            )
+        }
         val hasNext = sections.any { it.list.size >= 24 }
         return newHomePageResponse(sections, hasNext = hasNext)
     }
 
-    private suspend fun getApiSection(name: String, page: Int, apiPath: String): HomePageList? {
-        val resp = runCatching {
+    // Pair(seksi, pesan gagal berkode): satu seksi gagal tidak
+    // mematikan seksi lain, tetapi keduanya kosong di page 1 = error.
+    private suspend fun getApiSection(name: String, page: Int, apiPath: String): Pair<HomePageList?, String?> {
+        val resp = try {
             app.get("$mainUrl/$apiPath?page=$page&limit=24", headers = apiHeaders, interceptor = cfKiller)
-        }.getOrNull() ?: return null
+        } catch (e: Exception) {
+            Log.d(TAG, "section $apiPath failed: $e")
+            return null to "jaringan: ${e.message ?: e.javaClass.simpleName}"
+        }
         if (resp.code !in 200..299) {
             Log.d(TAG, "section $apiPath answered ${resp.code}")
-            return null
+            return null to "HTTP ${resp.code}"
         }
         val text = resp.text
-        val data = try { JSONObject(text).optJSONArray("data") } catch (e: Exception) { return null }
-        if (data == null) return null
+        val data = try { JSONObject(text).optJSONArray("data") } catch (e: Exception) { null }
+            ?: return null to "respons tidak terbaca (HTTP ${resp.code})"
         val items = (0 until data.length()).mapNotNull { i ->
             val item = data.optJSONObject(i) ?: return@mapNotNull null
             val slug = item.optString("slug", "")
@@ -147,22 +160,35 @@ class Idlix : MainAPI() {
                     this.posterUrl = poster; this.score = Score.from10(voteAvg); this.year = year
                 }
         }
-        return if (items.isEmpty()) null else HomePageList(name, items)
+        val distinctItems = items.distinctBy { it.url }
+        return if (distinctItems.isEmpty()) null to null else HomePageList(name, distinctItems) to null
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         ensureMainUrl()
         val q = URLEncoder.encode(query, "UTF-8")
-        val resp = runCatching {
+        val resp = try {
             app.get("$mainUrl/api/search?q=$q", headers = apiHeaders, interceptor = cfKiller)
-        }.getOrNull() ?: return emptyList()
+        } catch (e: Exception) {
+            Log.d(TAG, "search failed: $e")
+            throw ErrorLoadingException(
+                "Pencarian Idlix gagal (jaringan: ${e.message ?: e.javaClass.simpleName}). " +
+                    "Coba lagi sebentar lagi."
+            )
+        }
         if (resp.code !in 200..299) {
             Log.d(TAG, "search answered ${resp.code}")
-            return emptyList()
+            throw ErrorLoadingException(
+                "Pencarian Idlix gagal (HTTP ${resp.code}). Coba lagi sebentar lagi."
+            )
         }
         val text = resp.text
-        val data = try { JSONObject(text).optJSONArray("results") } catch (e: Exception) { return emptyList() }
-        if (data == null) return emptyList()
+        val data = try { JSONObject(text).optJSONArray("results") } catch (e: Exception) { null }
+            ?: throw ErrorLoadingException(
+                "Pencarian Idlix gagal (respons tidak terbaca, HTTP ${resp.code}). " +
+                    "Coba lagi sebentar lagi."
+            )
+        // Kosong sah (HTTP 200, results kosong) tetap kosong.
         return (0 until data.length()).mapNotNull { i ->
             val item = data.optJSONObject(i) ?: return@mapNotNull null
             val slug = item.optString("slug", "")
@@ -189,7 +215,7 @@ class Idlix : MainAPI() {
                 newMovieSearchResponse(title, fixUrl(href), TvType.Movie) {
                     this.posterUrl = poster; this.score = Score.from10(voteAvg); this.year = year
                 }
-        }
+        }.distinctBy { it.url }
     }
 
     /** Tahun dari releaseDate (film) / firstAirDate (serial) pada item API. */
@@ -318,7 +344,8 @@ class Idlix : MainAPI() {
                         }
                     }
                     if (episodeUrls.isNotEmpty()) {
-                        val response = newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodeUrls) {
+                        val distinctEpisodes = episodeUrls.distinctBy { it.data }
+                        val response = newTvSeriesLoadResponse(title, url, TvType.TvSeries, distinctEpisodes) {
                             posterUrl = poster
                             backgroundPosterUrl = backdrop
                             this.plot = plot
@@ -428,6 +455,7 @@ class Idlix : MainAPI() {
                 }
             }
             val distinctEpisodes = episodeUrls
+                .distinctBy { it.data }
                 .distinctBy { "${it.season}-${it.episode}" }
                 .sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 }))
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, distinctEpisodes) {
@@ -739,7 +767,14 @@ class Idlix : MainAPI() {
                 if (streamUrl != null) {
                     subtitles.forEach { (lang, path) ->
                         val subUrl = if (path.startsWith("http")) path else fixUrl(path)
-                        subtitleCallback(newSubtitleFile(lang, subUrl))
+                        // Header sama seperti jalur WebView (emitSubtitles).
+                        subtitleCallback(newSubtitleFile(lang, subUrl) {
+                            this.headers = mapOf(
+                                "Origin" to mainUrl,
+                                "Referer" to "$mainUrl/",
+                                "User-Agent" to (apiHeaders["User-Agent"] ?: "")
+                            )
+                        })
                     }
                     val maxHeight = claimJson.optInt("maxHeight", 0)
                     registerSession(streamUrl, claimJson, apiHeaders["User-Agent"], null)

@@ -463,6 +463,9 @@ class PusatFilm : MainAPI() {
         // supaya tidak boros mengekstrak semua jalur.
         var foundAny = false
         var servers = 0
+        // Server menolak sesi (signed-out): dilaporkan sebagai butuh
+        // login bila pada akhirnya tidak ada link sama sekali.
+        var signedOut = false
         val counting: (ExtractorLink) -> Unit = { link ->
             foundAny = true
             callback(link)
@@ -541,7 +544,7 @@ class PusatFilm : MainAPI() {
                         ).text
                         // reason signed-out berarti server menolak sesi:
                         // laporkan kegagalan apa adanya.
-                        val signedOut = actionRes.contains("signed-out") ||
+                        signedOut = actionRes.contains("signed-out") ||
                             Regex(""""reason"\s*:\s*"signed""").containsMatchIn(actionRes)
                         val actionEmbed = if (signedOut) null else
                             Regex(""""embedUrl"\s*:\s*"([^"]+)"""").find(actionRes)?.groupValues?.getOrNull(1)
@@ -593,6 +596,11 @@ class PusatFilm : MainAPI() {
             }
         }
 
+        if (!foundAny && signedOut) {
+            throw ErrorLoadingException(
+                "Episode ini butuh login di situs PusatFilm."
+            )
+        }
         return foundAny
     }
 

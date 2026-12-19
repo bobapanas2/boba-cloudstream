@@ -244,13 +244,18 @@ object TmdbHelper {
         // Detail + credits + videos dalam satu panggilan.
         val detailUrl = "$BASE_URL/$type/$tmdbId?api_key=$API_KEY&language=id-ID" +
             "&append_to_response=credits,videos&include_video_language=id,en,null"
-        val detail = JSONObject(app.get(detailUrl).text)
+        val detailResp = app.get(detailUrl)
+        if (detailResp.code != 200) throw IllegalStateException("TMDB HTTP ${detailResp.code}")
+        val detail = JSONObject(detailResp.text)
 
         var plot = detail.optString("overview").ifBlank { null }
             ?: first.optString("overview").ifBlank { null }
         if (plot.isNullOrBlank()) {
             val enUrl = "$BASE_URL/$type/$tmdbId?api_key=$API_KEY&language=en-US"
-            plot = JSONObject(app.get(enUrl).text).optString("overview").ifBlank { null }
+            val enResp = app.get(enUrl)
+            if (enResp.code == 200) {
+                plot = JSONObject(enResp.text).optString("overview").ifBlank { null }
+            }
         }
 
         val posterPath = detail.optString("poster_path").ifBlank { null }
