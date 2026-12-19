@@ -134,7 +134,7 @@ class Pahe : MainAPI() {
         val home = listNodes(doc).mapNotNull { parseListItem(it) }
             .distinctBy { it.second }
             .map { it.first }
-        return newHomePageResponse(request.name, home)
+        return newHomePageResponse(request.name, home, hasNext = home.isNotEmpty() && page < 50)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
@@ -368,5 +368,9 @@ class Pahe : MainAPI() {
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
-    ): Boolean = false
+    ): Boolean {
+        throw ErrorLoadingException(
+            "Link putar Pahe di balik captcha. Plugin ini katalog saja."
+        )
+    }
 }

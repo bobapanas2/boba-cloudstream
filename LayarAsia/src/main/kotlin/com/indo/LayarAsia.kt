@@ -66,8 +66,12 @@ class LayarAsia : MainAPI() {
         resolvedMainUrl?.let { return it }
         val found = runCatching {
             val html = app.get("https://layarasia.site/", timeout = 15L).text
-            Regex("""https://(server-\d+\.layar\.asia)""").find(html)
-                ?.groupValues?.getOrNull(1)
+            // Host terbanyak, bukan pertama: portal juga memuat
+            // tautan episode ke host lama.
+            Regex("""https://(server-\d+\.layar\.asia)""").findAll(html)
+                .map { it.groupValues[1] }
+                .groupingBy { it }.eachCount()
+                .maxByOrNull { it.value }?.key
         }.getOrNull()
         val url = if (found.isNullOrBlank()) mainUrl else "https://$found"
         resolvedMainUrl = url

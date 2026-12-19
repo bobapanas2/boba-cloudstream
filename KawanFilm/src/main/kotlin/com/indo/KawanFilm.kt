@@ -58,10 +58,10 @@ class KawanFilm : MainAPI() {
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val doc = app.get(pageUrl(request.data, page), headers = headers).document
         val items = doc.select(cardSelector).mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
-        if (items.isEmpty()) {
+        if (items.isEmpty() && page <= 1) {
             throw ErrorLoadingException("Katalog KawanFilm kosong dari server. Coba lagi sebentar lagi.")
         }
-        return newHomePageResponse(request.name, items, hasNext = true)
+        return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
     }
 
     override suspend fun search(query: String): List<SearchResponse> {

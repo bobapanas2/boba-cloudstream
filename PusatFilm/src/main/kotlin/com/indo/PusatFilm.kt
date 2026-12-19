@@ -54,7 +54,7 @@ class PusatFilm : MainAPI() {
             seenUrls.add(href)
             toSearchResponse(it)
         }
-        return newHomePageResponse(request.name, items)
+        return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
