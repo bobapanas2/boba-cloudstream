@@ -468,7 +468,7 @@ class Idlix : MainAPI() {
         )
 
         val seenUrls = mutableSetOf<String>()
-        fun emitFallback(url: String, qualityLabel: String?) {
+        suspend fun emitFallback(url: String, qualityLabel: String?) {
             if (!seenUrls.add(url)) return
             val quality = if (qualityLabel != null) {
                 parseQuality(qualityLabel)
