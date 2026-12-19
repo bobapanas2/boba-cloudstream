@@ -17,7 +17,15 @@
 
 1. Pasang aplikasi [CloudStream](https://github.com/recloudstream/cloudstream/releases) di perangkat Anda.
 2. Buka CloudStream, lalu masuk ke **Settings → Extensions → Add repository**.
-3. Tempel alamat repository berikut, lalu simpan:
+3. Tambahkan repository dengan salah satu cara berikut, lalu simpan:
+
+   **Cara 1 — kode pendek:** ketik kode berikut di kolom Add Repository:
+
+   ```
+   bobacs
+   ```
+
+   **Cara 2 — link:** tempel alamat repository berikut:
 
    ```
    https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/repo.json
