@@ -86,18 +86,22 @@ class GfyMultimedx : MainAPI() {
         val doc = app.get(url, headers = headers).document
         // Only real media cards: a bare a[href*='/film/'] also matches
         // the hero "Tonton Sekarang" button.
-        return doc.select("a.web-media-link")
+        val items = doc.select("a.web-media-link")
             .mapNotNull { toSearchResponse(it) }
             .distinctBy { it.url }
+        TmdbHelper.enrichCards(items)
+        return items
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
         val url = "$mainUrl/cari?q=$encoded"
         val doc = app.get(url, headers = headers).document
-        return doc.select("a.web-media-link")
+        val items = doc.select("a.web-media-link")
             .mapNotNull { toSearchResponse(it) }
             .distinctBy { it.url }
+        TmdbHelper.enrichCards(items)
+        return items
     }
 
     private fun cleanTitle(raw: String): String {

@@ -70,6 +70,7 @@ class Oppadrama : MainAPI() {
                     ".pagination a[href*='page=${page + 1}'], .pagination a.next"
             ) != null || doc.selectFirst(".hpage, .pagination") == null
             )
+        TmdbHelper.enrichCards(items)
         return newHomePageResponse(request.name, items, hasNext = hasNext)
     }
 
@@ -81,13 +82,15 @@ class Oppadrama : MainAPI() {
         // Situs mengembalikan rekomendasi tak relevan bila katalognya tidak
         // punya judul yang dicari; saring kartu yang judulnya tidak
         // mengandung satu pun kata query.
-        return doc.select(cardSelector).mapNotNull { toSearchResponse(it) }
+        val items = doc.select(cardSelector).mapNotNull { toSearchResponse(it) }
             .distinctBy { it.url }
             .filter { result ->
                 words.isEmpty() || words.any { word ->
                     result.name.lowercase().contains(word)
                 }
             }
+        TmdbHelper.enrichCards(items)
+        return items
     }
 
     private fun cleanTitle(raw: String): String {

@@ -72,6 +72,7 @@ class BlurayUFR : MainAPI() {
         ) != null
         val hasPagination = doc.selectFirst(".pagination, .nav-links, .page-numbers") != null
         val hasNext = items.isNotEmpty() && (hasNextLink || !hasPagination)
+        TmdbHelper.enrichCards(items)
         return newHomePageResponse(request.name, items, hasNext = hasNext)
     }
 
@@ -79,8 +80,10 @@ class BlurayUFR : MainAPI() {
         val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
         val url = "$mainUrl/?s=$encoded"
         val doc = fetchDoc(url) ?: return emptyList()
-        return doc.select("article.item-infinite, article.item")
+        val items = doc.select("article.item-infinite, article.item")
             .mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
+        TmdbHelper.enrichCards(items)
+        return items
     }
 
     private fun cleanPoster(url: String?): String? {

@@ -168,6 +168,10 @@ class LayarAsia : MainAPI() {
         val items = doc.select("article.bs, .listupd article, .film-item")
             .mapNotNull { toSearchResponse(it) }
             .distinctBy { it.url }
+        // Poster situs ada di host yang sama dengan challenge;
+        // ganti dengan poster TMDB bila cocok ketat, sisanya tetap
+        // memakai poster situs + header verifikasi.
+        TmdbHelper.enrichCards(items, replaceHostContains = "layar.asia")
         if (items.isEmpty() && page <= 1) {
             throw ErrorLoadingException("Katalog LayarAsia kosong dari server. Coba lagi sebentar lagi.")
         }
@@ -180,9 +184,11 @@ class LayarAsia : MainAPI() {
         val (code, html) = fetchResponse(url)
         if (code == 404) return emptyList()
         val doc = Jsoup.parse(html, url)
-        return doc.select("article.bs, .listupd article, .film-item")
+        val items = doc.select("article.bs, .listupd article, .film-item")
             .mapNotNull { toSearchResponse(it) }
             .distinctBy { it.url }
+        TmdbHelper.enrichCards(items, replaceHostContains = "layar.asia")
+        return items
     }
 
     private fun cleanTitle(raw: String): String {
@@ -194,14 +200,41 @@ class LayarAsia : MainAPI() {
             .trim()
     }
 
-    // Poster lazy: data-src adalah gambar asli, src sering placeholder.
+    // Poster lazy: data-src/srcset adalah gambar asli, src sering
+    // placeholder. URL relatif diabsolutkan terhadap halaman.
     private fun Element.posterAttr(): String? {
-        val candidates = listOf(
-            attr("data-src"), attr("data-lazy-src"), attr("src")
+        fun fromSrcset(value: String): String? = value.split(",")
+            .map { it.trim().substringBefore(" ") }
+            .filter { it.isNotBlank() }
+            .lastOrNull()
+        val candidates = listOfNotNull(
+            attr("data-src"), attr("data-lazy-src"), attr("data-original"),
+            fromSrcset(attr("data-srcset")), fromSrcset(attr("srcset")),
+            attr("src")
         ).map { it.trim() }.filter { it.isNotBlank() }
-        return candidates.firstOrNull {
+        val picked = candidates.firstOrNull {
             !it.startsWith("data:") && !it.contains("placeholder", ignoreCase = true)
-        } ?: candidates.firstOrNull()
+        } ?: return null
+        return fixUrlNull(picked)
+    }
+
+    // Gambar poster ada di host yang sama dengan challenge
+    // Cloudflare; pemuat gambar harus membawa cookie verifikasi
+    // manual + UA WebView yang sama, kalau tidak gambar ditolak
+    // dan kartu tampil placeholder abu-abu.
+    private fun posterHeaders(): Map<String, String> {
+        val manual = LayarAsiaVerify.saved(
+            com.lagradost.cloudstream3.CommonActivity.activity
+        )
+        return if (manual != null) {
+            mapOf(
+                "Referer" to "$mainUrl/",
+                "Cookie" to manual.first,
+                "User-Agent" to manual.second
+            )
+        } else {
+            mapOf("Referer" to "$mainUrl/")
+        }
     }
 
     private fun toSearchResponse(element: Element): SearchResponse? {
@@ -226,11 +259,13 @@ class LayarAsia : MainAPI() {
 
         return if (isMovie) {
             newMovieSearchResponse(title, href, TvType.Movie) {
-                this.posterUrl = poster?.let { fixUrlNull(it) }
+                this.posterUrl = poster
+                this.posterHeaders = posterHeaders()
             }
         } else {
             newAnimeSearchResponse(title, href, tvType) {
-                this.posterUrl = poster?.let { fixUrlNull(it) }
+                this.posterUrl = poster
+                this.posterHeaders = posterHeaders()
             }
         }
     }
@@ -296,7 +331,8 @@ class LayarAsia : MainAPI() {
         val response = if (isMovie) {
             val streamUrl = epElements.firstOrNull()?.attr("href")?.let { fixUrlNull(it) } ?: url
             newMovieLoadResponse(title, url, TvType.Movie, streamUrl) {
-                this.posterUrl = poster?.let { fixUrlNull(it) }
+                this.posterUrl = poster
+                this.posterHeaders = posterHeaders()
                 this.plot = plot
                 this.year = year
                 this.tags = tags
@@ -350,7 +386,8 @@ class LayarAsia : MainAPI() {
             }
 
             newTvSeriesLoadResponse(title, url, TvType.AsianDrama, finalEpisodes) {
-                this.posterUrl = poster?.let { fixUrlNull(it) }
+                this.posterUrl = poster
+                this.posterHeaders = posterHeaders()
                 this.plot = plot
                 this.year = year
                 this.tags = tags

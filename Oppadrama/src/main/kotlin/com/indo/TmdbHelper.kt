@@ -3,6 +3,8 @@ package com.indo
 import com.lagradost.cloudstream3.Actor
 import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.Score
 import com.lagradost.cloudstream3.TrailerData
@@ -12,6 +14,12 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.text.Normalizer
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Suntikan metadata TMDB bersama untuk plugin Nonton Indo.
@@ -109,6 +117,79 @@ object TmdbHelper {
         } catch (_: Exception) {
             // Metadata tambahan tidak boleh menggagalkan load.
         }
+    }
+
+    private val posterCache = ConcurrentHashMap<String, String>()
+
+    /**
+     * Poster kartu home/search: hanya kartu yang posternya kosong/
+     * placeholder (atau, bila [replaceHostContains] diisi, posternya
+     * berasal dari host itu — mis. host di balik challenge yang
+     * gambarnya ditolak pemuat gambar) yang dicarikan poster TMDB.
+     * Pencocokan tetap ketat judul persis + tahun dari nama kartu;
+     * ragu = poster lama dipertahankan. Request dibatasi paralel
+     * dan total waktunya agar home tidak melambat.
+     */
+    suspend fun enrichCards(
+        items: List<SearchResponse>,
+        replaceHostContains: String? = null
+    ) {
+        val targets = items.filter { item ->
+            isPlaceholder(item.posterUrl) ||
+                (replaceHostContains != null &&
+                    item.posterUrl?.contains(replaceHostContains, ignoreCase = true) == true)
+        }.take(24)
+        if (targets.isEmpty()) return
+        val semaphore = Semaphore(4)
+        withTimeoutOrNull(9_000L) {
+            coroutineScope {
+                targets.map { item ->
+                    async {
+                        semaphore.withPermit {
+                            runCatching {
+                                val year = Regex("""\b(19\d{2}|20\d{2})\b""")
+                                    .find(item.name)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                                val poster = posterFor(
+                                    item.name, item.type == TvType.Movie, year
+                                )
+                                if (!poster.isNullOrBlank()) {
+                                    item.posterUrl = poster
+                                    item.posterHeaders = null
+                                }
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+    }
+
+    private suspend fun posterFor(title: String, isMovie: Boolean, year: Int?): String? {
+        val clean = cleanTitle(title)
+        if (clean.isBlank() || normalize(clean).isBlank()) return null
+        val key = "${if (isMovie) "movie" else "tv"}|${normalize(clean)}|${year ?: 0}"
+        posterCache[key]?.let { return it }
+        cache[key]?.posterUrl?.let { posterCache[key] = it; return it }
+        val type = if (isMovie) "movie" else "tv"
+        for (language in listOf("id-ID", "en-US")) {
+            val yearParam = if (year != null) {
+                if (isMovie) "&year=$year" else "&first_air_date_year=$year"
+            } else ""
+            val url = "$BASE_URL/search/$type?api_key=$API_KEY" +
+                "&query=${URLEncoder.encode(clean, "UTF-8")}$yearParam&language=$language"
+            val resp = runCatching { app.get(url, timeout = 8L) }.getOrNull() ?: continue
+            if (resp.code != 200) continue
+            val candidate = pickStrict(
+                JSONObject(resp.text).optJSONArray("results"), normalize(clean), year, isMovie
+            ) ?: continue
+            val path = candidate.optString("poster_path").ifBlank { null } ?: continue
+            if (!validPath(path)) continue
+            val poster = "$IMG_W500$path"
+            if (posterCache.size > 500) posterCache.clear()
+            posterCache[key] = poster
+            return poster
+        }
+        return null
     }
 
     private val seasonCache = ConcurrentHashMap<String, Map<Int, JSONObject>>()
