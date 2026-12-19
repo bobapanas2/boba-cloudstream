@@ -10,6 +10,14 @@ import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.nicehttp.JsonAsString
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.jsoup.nodes.Element
 import java.net.URI
@@ -464,7 +472,18 @@ class JuraganFilm : MainAPI() {
                 if (found) break
                 runCatching {
                     if (attempt.contains("icefile.web.id")) {
-                        loadIcefile(attempt, data, subtitleCallback, counting)
+                        // Jalur utama: tangkap request stream asli dari
+                        // WebView pemutar. URL sumber hasil unseal sama
+                        // untuk semua kualitas dan stream-nya menjawab
+                        // 400 di luar pemutar (service worker pemutar
+                        // yang menulis ulang request-nya), jadi link
+                        // unseal loading terus di player perangkat.
+                        val caught = catchStream(attempt, data)
+                        if (caught != null) {
+                            counting(caught)
+                        } else {
+                            loadIcefile(attempt, data, subtitleCallback, counting)
+                        }
                     } else {
                         loadExtractor(attempt, data, subtitleCallback, counting)
                     }
@@ -481,6 +500,85 @@ class JuraganFilm : MainAPI() {
             )
         }
         return true
+    }
+
+
+    /**
+     * Buka embed pemutar di WebView dan tangkap request stream asli
+     * (MP4/HLS) beserta header yang dipakai WebView. Service worker
+     * pemutar menulis ulang request media, jadi URL hasil tangkapan
+     * inilah yang benar-benar bisa diputar player perangkat.
+     */
+    private suspend fun catchStream(embedUrl: String, refererPage: String): ExtractorLink? {
+        val ctx = com.lagradost.cloudstream3.CommonActivity.activity ?: return null
+        val found = CompletableDeferred<Pair<String, Map<String, String>>>()
+        var webView: WebView? = null
+        withContext(Dispatchers.Main) {
+            webView = WebView(ctx).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.mediaPlaybackRequiresUserGesture = false
+                webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        view: WebView,
+                        request: WebResourceRequest
+                    ): WebResourceResponse? {
+                        val url = request.url.toString()
+                        val path = url.substringBefore('?').lowercase()
+                        val isMedia = (path.contains("/api/v1/media/") &&
+                            !path.endsWith(".webp") && !path.endsWith(".jpg") &&
+                            !path.endsWith(".png")) ||
+                            path.endsWith(".mp4") || path.endsWith(".m3u8")
+                        if (isMedia && !found.isCompleted) {
+                            val hdrs = (request.requestHeaders ?: emptyMap())
+                                .filterKeys {
+                                    it.lowercase() !in setOf(
+                                        "range", "accept-encoding", "connection", "host"
+                                    )
+                                }
+                            found.complete(url to hdrs)
+                        }
+                        return null
+                    }
+
+                    override fun onPageFinished(view: WebView, url: String) {
+                        view.evaluateJavascript(
+                            "(function(){var t=setInterval(function(){" +
+                                "var v=document.querySelector('video');" +
+                                "if(v){v.muted=true;var p=v.play();if(p)p.catch(function(){});}" +
+                                "var b=document.querySelector('#bigPlayBtn,.big-play,button[aria-label*=Play i]');" +
+                                "if(b)b.click();" +
+                                "},1500);setTimeout(function(){clearInterval(t);},30000);})();",
+                            null
+                        )
+                    }
+                }
+                loadUrl(embedUrl, mapOf("Referer" to refererPage))
+            }
+        }
+        val caught = withTimeoutOrNull(45_000L) { found.await() }
+        withContext(Dispatchers.Main) {
+            webView?.stopLoading()
+            webView?.destroy()
+            webView = null
+        }
+        if (caught == null) return null
+        val (streamUrl, hdrs) = caught
+        val isHls = streamUrl.substringBefore('?').lowercase().endsWith(".m3u8")
+        return newExtractorLink(
+            name,
+            name,
+            streamUrl,
+            type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+        ) {
+            this.referer = embedUrl
+            this.headers = hdrs.ifEmpty {
+                mapOf(
+                    "Referer" to embedUrl,
+                    "User-Agent" to (headers["user-agent"] ?: "")
+                )
+            }
+        }
     }
 
     private suspend fun loadIcefile(
@@ -588,7 +686,6 @@ class JuraganFilm : MainAPI() {
             throw ErrorLoadingException("Token putar pemutar kosong.")
         }
         val parsed = mutableListOf<Triple<Int, Boolean, ExtractorLink>>()
-        val seenStreams = mutableSetOf<String>()
         for (i in 0 until sources.length()) {
             val source = sources.optJSONObject(i) ?: continue
             val kind = source.optString("kind")
@@ -598,7 +695,6 @@ class JuraganFilm : MainAPI() {
             val label = source.optString("label").ifBlank { kind }
             val isHls = kind == "hls" || rawUrl.contains(".m3u8")
             var streamUrl = if (rawUrl.startsWith("http")) rawUrl else origin + rawUrl
-            if (!seenStreams.add(streamUrl.substringBefore("?"))) continue
             val params = mutableListOf<String>()
             if (!isHls && streamUrl.contains("/api/v1/media/")) params.add("inline=1")
             if (playToken.isNotBlank()) params.add("playToken=" + URLEncoder.encode(playToken, "UTF-8"))
@@ -639,8 +735,11 @@ class JuraganFilm : MainAPI() {
             q == Qualities.P480.value -> 3
             else -> 5
         }
+        // Semua kualitas berbagi URL sumber yang sama; kirim satu
+        // link terbaik saja, bukan duplikat berlabel beda.
         parsed.sortedWith(
             compareBy<Triple<Int, Boolean, ExtractorLink>> { rank(it.first, it.second) }
-        ).forEach { callback(it.third) }
+        ).distinctBy { it.third.url.substringBefore("?") }
+            .forEach { callback(it.third) }
     }
 }

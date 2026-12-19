@@ -112,6 +112,21 @@ class LayarAsia : MainAPI() {
                 )
             }.getOrNull()
             if (res != null && !isChallenge(res.text)) return res.code to res.text
+            // Cookie manual mati (kedaluwarsa/IP berubah): coba jalur
+            // polos singkat, lalu gagal cepat dengan arahan centang
+            // ulang. Jangan bakar 2x60 detik killer per seksi sampai
+            // beranda gelap skeleton tanpa pesan.
+            val plainRetry = runCatching {
+                app.get(target, headers = reqHeaders, timeout = 15L)
+            }.getOrNull()
+            if (plainRetry != null && !isChallenge(plainRetry.text)) {
+                return plainRetry.code to plainRetry.text
+            }
+            throw ErrorLoadingException(
+                "Verifikasi Cloudflare LayarAsia kedaluwarsa atau jaringan berubah. " +
+                    "Centang ulang sekali di Extensions > LayarAsia > tombol " +
+                    "pengaturan (\u2699) > Centang verifikasi Cloudflare, lalu buka lagi."
+            )
         }
         // 2) Jalur polos tanpa killer (pola repo ekstensi lain yang
         //    masih mencantumkan LayarAsia): di jaringan Indonesia
@@ -171,10 +186,16 @@ class LayarAsia : MainAPI() {
         // Poster situs ada di host yang sama dengan challenge;
         // ganti dengan poster TMDB bila cocok ketat, sisanya tetap
         // memakai poster situs + header verifikasi.
-        TmdbHelper.enrichCards(items, replaceHostContains = "layar.asia")
         if (items.isEmpty() && page <= 1) {
-            throw ErrorLoadingException("Katalog LayarAsia kosong dari server. Coba lagi sebentar lagi.")
+            throw ErrorLoadingException(
+                "Katalog LayarAsia kosong dari server. Bila beranda gelap, " +
+                    "centang ulang verifikasi di Extensions > LayarAsia > " +
+                    "tombol pengaturan (\u2699)."
+            )
         }
+        // Cadangan poster TMDB ber-timeout ketat di helper; home
+        // tetap tampil walau cadangan poster gagal/lambat.
+        TmdbHelper.enrichCards(items, replaceHostContains = "layar.asia")
         return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
     }
 

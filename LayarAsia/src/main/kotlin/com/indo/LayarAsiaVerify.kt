@@ -47,11 +47,17 @@ object LayarAsiaVerify {
     }
 
     fun clear(context: Context) {
+        val savedHost = prefs(context).getString(KEY_HOST, null)
         prefs(context).edit()
             .remove(KEY_COOKIE).remove(KEY_UA).remove(KEY_TIME).remove(KEY_HOST)
             .apply()
         try {
-            CookieManager.getInstance().removeAllCookies(null)
+            // Hanya cookie host LayarAsia; removeAllCookies akan ikut
+            // menghapus sesi login plugin lain di WebView yang sama.
+            val host = savedHost ?: "https://server-2.layar.asia"
+            CookieManager.getInstance().setCookie(
+                host, "cf_clearance=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/"
+            )
             CookieManager.getInstance().flush()
         } catch (_: Exception) {
         }

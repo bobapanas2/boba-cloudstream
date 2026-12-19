@@ -69,6 +69,13 @@ class GfyMultimedx : MainAPI() {
         if (isHome) {
             return newHomePageResponse(request.name, items, hasNext = false)
         }
+        if (items.isEmpty() && page <= 1) {
+            // Baris judul-saja tanpa isi membingungkan; gagal jujur
+            // agar barisnya tidak ditampilkan setengah kosong.
+            throw ErrorLoadingException(
+                "Katalog ${request.name} GfyMultimedx kosong dari situs. Coba lagi sebentar lagi."
+            )
+        }
         if (page > 1 && items.isNotEmpty()) {
             // Situs bisa mengabaikan ?page= dan mengembalikan halaman
             // pertama lagi; mayoritas duplikat = sudah habis.
@@ -83,7 +90,26 @@ class GfyMultimedx : MainAPI() {
 
     private suspend fun fetchSectionItems(sectionUrl: String, page: Int): List<SearchResponse> {
         val url = if (page <= 1) sectionUrl else "$sectionUrl?page=$page"
-        val doc = app.get(url, headers = headers).document
+        // Bawa sesi login bila ada: halaman genre di sebagian
+        // jaringan/sesi menjawab markup lain tanpa kartu bila
+        // request-nya anonim. Bila kartu tetap kosong, ulangi lewat
+        // CloudflareKiller (verifikasi anti-bot bisa menyajikan
+        // halaman tanpa kartu dengan status 200).
+        var doc = app.get(url, headers = getAuthHeaders()).document
+        if (doc.select("a.web-media-link, article.movie-card > a[href]").isEmpty()) {
+            val retry = runCatching {
+                app.get(
+                    url, headers = getAuthHeaders(),
+                    interceptor = com.lagradost.cloudstream3.network.CloudflareKiller(),
+                    timeout = 60L
+                ).document
+            }.getOrNull()
+            if (retry != null &&
+                retry.select("a.web-media-link, article.movie-card > a[href]").isNotEmpty()
+            ) {
+                doc = retry
+            }
+        }
         // Only real media cards: a bare a[href*='/film/'] also matches
         // the hero "Tonton Sekarang" button.
         val items = doc.select("a.web-media-link, article.movie-card > a[href]")
@@ -375,6 +401,18 @@ class GfyMultimedx : MainAPI() {
         return response
     }
 
+    // Stream situs terikat sesi login + UA saat login; player
+    // harus membawa header yang sama persis atau stream ditolak.
+    private fun streamHeaders(reqHeaders: Map<String, String>): Map<String, String> {
+        val hdrs = mutableMapOf(
+            "Referer" to "$mainUrl/",
+            "Origin" to mainUrl,
+            "User-Agent" to (reqHeaders["User-Agent"] ?: headers.getValue("User-Agent"))
+        )
+        reqHeaders["Cookie"]?.let { hdrs["Cookie"] = it }
+        return hdrs
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -446,7 +484,7 @@ class GfyMultimedx : MainAPI() {
                         "X-Requested-With" to "XMLHttpRequest",
                         "Referer" to data,
                         "Origin" to mainUrl,
-                        "User-Agent" to headers.getValue("User-Agent")
+                        "User-Agent" to (reqHeaders["User-Agent"] ?: headers.getValue("User-Agent"))
                     )
                     if (!xsrf.isNullOrBlank()) postHeaders["X-XSRF-TOKEN"] = xsrf
                     val postResp = app.post(
@@ -507,8 +545,9 @@ class GfyMultimedx : MainAPI() {
                                             this.name, qualityName, streamUrl,
                                             type = ExtractorLinkType.M3U8
                                         ) {
-                                            this.referer = mainUrl
+                                            this.referer = data
                                             this.quality = quality
+                                            this.headers = streamHeaders(reqHeaders)
                                         }
                                     )
                                 }
@@ -518,8 +557,9 @@ class GfyMultimedx : MainAPI() {
                                     this.name, qualityName, streamUrl,
                                     type = ExtractorLinkType.VIDEO
                                 ) {
-                                    this.referer = mainUrl
+                                    this.referer = data
                                     this.quality = quality
+                                    this.headers = streamHeaders(reqHeaders)
                                 }
                             )
                             else -> {
@@ -552,6 +592,13 @@ class GfyMultimedx : MainAPI() {
                 }
             }
 
-        return foundStream
+        if (!foundStream) {
+            throw ErrorLoadingException(
+                "Tautan putar GfyMultimedx tidak ditemukan dari situs. " +
+                    "Bila baru login, coba buka ulang judulnya; bila sesi kedaluwarsa, " +
+                    "login ulang lewat Extensions > GfyMultimedx > tombol pengaturan (⚙)."
+            )
+        }
+        return true
     }
 }
