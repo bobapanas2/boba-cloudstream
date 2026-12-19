@@ -87,7 +87,7 @@ class JuraganFilm : MainAPI() {
     private suspend fun fetchRespStable(
         url: String,
         reqHeaders: Map<String, String>
-    ): com.lagradost.nicehttp.Response {
+    ) {
         val plain = runCatching {
             app.get(url, headers = reqHeaders, timeout = 15L)
         }.getOrNull()
