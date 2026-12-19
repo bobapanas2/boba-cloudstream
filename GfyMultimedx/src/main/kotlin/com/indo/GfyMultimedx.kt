@@ -86,7 +86,7 @@ class GfyMultimedx : MainAPI() {
         val doc = app.get(url, headers = headers).document
         // Only real media cards: a bare a[href*='/film/'] also matches
         // the hero "Tonton Sekarang" button.
-        val items = doc.select("a.web-media-link")
+        val items = doc.select("a.web-media-link, article.movie-card > a[href]")
             .mapNotNull { toSearchResponse(it) }
             .distinctBy { it.url }
         TmdbHelper.enrichCards(items)
@@ -97,7 +97,7 @@ class GfyMultimedx : MainAPI() {
         val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
         val url = "$mainUrl/cari?q=$encoded"
         val doc = app.get(url, headers = headers).document
-        val items = doc.select("a.web-media-link")
+        val items = doc.select("a.web-media-link, article.movie-card > a[href]")
             .mapNotNull { toSearchResponse(it) }
             .distinctBy { it.url }
         TmdbHelper.enrichCards(items)
