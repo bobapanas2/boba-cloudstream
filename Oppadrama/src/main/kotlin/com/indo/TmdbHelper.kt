@@ -9,6 +9,7 @@ import com.lagradost.cloudstream3.app
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.text.Normalizer
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -58,8 +59,8 @@ object TmdbHelper {
     suspend fun enrich(response: LoadResponse, isMovie: Boolean) {
         try {
             val meta = getMetadata(response.name, isMovie, response.year) ?: return
-            if (response.posterUrl.isNullOrBlank()) response.posterUrl = meta.posterUrl
-            if (response.backgroundPosterUrl.isNullOrBlank()) {
+            if (isPlaceholder(response.posterUrl)) response.posterUrl = meta.posterUrl
+            if (isPlaceholder(response.backgroundPosterUrl)) {
                 response.backgroundPosterUrl = meta.backgroundPosterUrl
             }
             if (response.plot.isNullOrBlank() || (response.plot?.length ?: 0) < 40) {
@@ -75,6 +76,12 @@ object TmdbHelper {
             if (response.duration == null) response.duration = meta.duration
             if (response.actors.isNullOrEmpty() && meta.actors.isNotEmpty()) {
                 response.actors = meta.actors
+            } else if (!meta.director.isNullOrBlank() &&
+                response.actors.orEmpty().none { it.actor.name == meta.director }
+            ) {
+                // Sutradara tetap ditambah walau pemain dari situs.
+                response.actors = response.actors.orEmpty() +
+                    ActorData(actor = Actor(meta.director, null), roleString = "Sutradara")
             }
             if (response.trailers.isEmpty() && !meta.trailerUrl.isNullOrBlank()) {
                 response.trailers.add(TrailerData(meta.trailerUrl, null, false))
@@ -102,6 +109,8 @@ object TmdbHelper {
             // mencoba lagi, bukan terkunci null selamanya.
             return null
         }
+        if (cache.size > 500) cache.clear()
+        if (missCache.size > 500) missCache.clear()
         if (result != null) cache[cacheKey] = result else missCache.add(cacheKey)
         return result
     }
@@ -118,7 +127,9 @@ object TmdbHelper {
             } else ""
             val searchUrl = "$BASE_URL/search/$type?api_key=$API_KEY" +
                 "&query=${URLEncoder.encode(title, "UTF-8")}$yearParam&language=$language"
-            val results = JSONObject(app.get(searchUrl).text).optJSONArray("results")
+            val searchResp = app.get(searchUrl)
+            if (searchResp.code != 200) throw IllegalStateException("TMDB HTTP ${searchResp.code}")
+            val results = JSONObject(searchResp.text).optJSONArray("results")
             candidate = pickStrict(results, wanted, year, isMovie)
             if (candidate != null) break
             // Tahun situs kadang tahun musim/posting; coba sekali tanpa
@@ -126,7 +137,9 @@ object TmdbHelper {
             if (year != null) {
                 val noYearUrl = "$BASE_URL/search/$type?api_key=$API_KEY" +
                     "&query=${URLEncoder.encode(title, "UTF-8")}&language=$language"
-                val noYearResults = JSONObject(app.get(noYearUrl).text).optJSONArray("results")
+                val noYearResp = app.get(noYearUrl)
+                if (noYearResp.code != 200) throw IllegalStateException("TMDB HTTP ${noYearResp.code}")
+                val noYearResults = JSONObject(noYearResp.text).optJSONArray("results")
                 candidate = pickStrict(noYearResults, wanted, year, isMovie)
                 if (candidate != null) break
             }
@@ -137,7 +150,7 @@ object TmdbHelper {
 
         // Detail + credits + videos dalam satu panggilan.
         val detailUrl = "$BASE_URL/$type/$tmdbId?api_key=$API_KEY&language=id-ID" +
-            "&append_to_response=credits,videos"
+            "&append_to_response=credits,videos&include_video_language=id,en,null"
         val detail = JSONObject(app.get(detailUrl).text)
 
         var plot = detail.optString("overview").ifBlank { null }
@@ -303,12 +316,23 @@ object TmdbHelper {
         .trim()
         .trim('-', ':', ' ')
 
-    private fun normalize(text: String): String = text
+    private fun normalize(text: String): String =
+        Normalizer.normalize(text, Normalizer.Form.NFD)
+        .replace(Regex("""\p{Mn}+"""), "")
         .lowercase()
         .replace("&", " and ")
         .replace(Regex("""[^a-z0-9]+"""), " ")
         .trim()
         .replace(Regex("""\s+"""), " ")
+
+    private fun isPlaceholder(url: String?): Boolean {
+        if (url.isNullOrBlank()) return true
+        val u = url.lowercase()
+        return u.startsWith("data:") || listOf(
+            "placeholder", "no-image", "noimage", "blank.", "1x1",
+            "spinner", "loading", "lazy"
+        ).any { it in u }
+    }
 
     private fun validPath(path: String?): Boolean =
         !path.isNullOrBlank() && path != "null"
