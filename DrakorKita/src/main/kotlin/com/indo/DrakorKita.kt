@@ -1,7 +1,6 @@
 package com.indo
 
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
@@ -34,8 +33,35 @@ class DrakorKita : MainAPI() {
     private val headers
         get() = mapOf(
             "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36",
+            "Accept" to "text/html,application/xhtml+xml",
+            "Accept-Language" to "id-ID,id;q=0.9,en;q=0.8",
             "Referer" to "$mainUrl/"
         )
+
+    private val desktopHeaders
+        get() = headers + mapOf(
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
+        )
+
+    /**
+     * Catalog fetch with one retry under a desktop user agent. The
+     * catalog sometimes answers empty/challenge pages to some networks;
+     * a plain retry with fuller browser headers is all the plugin can
+     * do about that from here.
+     */
+    private suspend fun fetchCatalog(url: String): org.jsoup.nodes.Document {
+        val first = runCatching { app.get(url, headers = headers, timeout = 30L).document }
+            .getOrNull()
+        if (first != null && first.selectFirst("a.poster[href*=/detail/]") != null) {
+            return first
+        }
+        val second = runCatching {
+            app.get(url, headers = desktopHeaders, timeout = 30L).document
+        }.getOrNull()
+        return second ?: first ?: throw ErrorLoadingException(
+            "Katalog DrakorKita tidak menjawab, coba lagi sebentar lagi"
+        )
+    }
 
     override val mainPage = mainPageOf(
         "$mainUrl/all?media_type=tv" to "Series Terbaru",
@@ -51,7 +77,7 @@ class DrakorKita : MainAPI() {
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val doc = app.get(pageUrl(request.data, page), headers = headers).document
+        val doc = fetchCatalog(pageUrl(request.data, page))
         val isMovieSection = request.data.contains("media_type=movie")
         val items = doc.select("a.poster[href*=/detail/]")
             .mapNotNull { toSearchResponse(it, isMovieSection) }
@@ -61,7 +87,7 @@ class DrakorKita : MainAPI() {
 
     override suspend fun search(query: String): List<SearchResponse> {
         val q = URLEncoder.encode(query.trim(), "UTF-8")
-        val doc = app.get("$mainUrl/all?q=$q", headers = headers).document
+        val doc = fetchCatalog("$mainUrl/all?q=$q")
         return doc.select("a.poster[href*=/detail/]")
             .mapNotNull { toSearchResponse(it, isMovie = false) }
             .distinctBy { it.url }
@@ -86,16 +112,41 @@ class DrakorKita : MainAPI() {
             ?: Regex("""-(\d{4})-[a-z0-9]+/?$""").find(href)?.groupValues?.get(1)?.toIntOrNull()
         val title = cleanTitle(rawTitle)
         if (title.isBlank()) return null
-        val poster = element.selectFirst("img")?.attr("src")?.let { fixUrlNull(it) }
-        return if (isMovie) {
+        // img.poster is the artwork; the first img on the card is the
+        // subtitle flag inside span.sub.
+        val posterImg = element.selectFirst("img.poster")
+            ?: element.select("img").firstOrNull { img ->
+                img.parents().none { it.hasClass("sub") } &&
+                    !img.attr("src").contains("flag", ignoreCase = true) &&
+                    !img.className().contains("flag", ignoreCase = true)
+            }
+        val poster = posterImg?.let { img ->
+            fixUrlNull(img.attr("data-src").ifBlank { img.attr("src") })
+        }
+        // Card type/rating when the card carries them; the section
+        // guess is only a fallback (search cards were all series).
+        val typeText = element.selectFirst("span.type, .type")?.text()?.trim().orEmpty()
+        val cardIsMovie = when {
+            typeText.contains("movie", ignoreCase = true) -> true
+            typeText.contains("tv", ignoreCase = true) ||
+                typeText.contains("series", ignoreCase = true) ||
+                typeText.contains("drama", ignoreCase = true) -> false
+            else -> isMovie
+        }
+        val rating = element.selectFirst(".rat")?.text()?.trim()
+            ?.let { Regex("""([0-9]+(?:\.[0-9]+)?)""").find(it)?.groupValues?.getOrNull(1) }
+            ?.toDoubleOrNull()?.takeIf { it in 0.0..10.0 }
+        return if (cardIsMovie) {
             newMovieSearchResponse(title, href, TvType.Movie) {
                 this.posterUrl = poster
                 this.year = year
+                rating?.let { this.score = Score.from10(it) }
             }
         } else {
             newTvSeriesSearchResponse(title, href, TvType.AsianDrama) {
                 this.posterUrl = poster
                 this.year = year
+                rating?.let { this.score = Score.from10(it) }
             }
         }
     }
@@ -173,7 +224,15 @@ class DrakorKita : MainAPI() {
         val poster = doc.selectFirst(".thumb img")?.attr("src")?.let { fixUrlNull(it) }
             ?: doc.selectFirst("meta[property='og:image']")?.attr("content")
                 ?.replace("w220_and_h330_face", "w500")
-        val backdrop = doc.selectFirst(".bigcover img")?.attr("src")?.let { fixUrlNull(it) }
+        val rawBackdrop = doc.selectFirst(".bigcover img")?.let { img ->
+            fixUrlNull(img.attr("data-src").ifBlank { img.attr("src") })
+        }
+        // bigcover often reuses the portrait poster; a portrait
+        // "backdrop" is worse than none (TMDB may fill a real one).
+        fun artworkKey(u: String?) = u?.substringBefore('?')
+            ?.replace(Regex("""/w\d+(_and_h\d+_face)?/"""), "/")
+            ?.substringAfterLast('/')
+        val backdrop = rawBackdrop?.takeIf { artworkKey(it) != artworkKey(poster) }
         val plot = doc.selectFirst(".desc-wrap")?.text()?.trim()?.ifBlank { null }
         val tags = doc.select(".gnr a").map { it.text().trim() }.filter { it.isNotBlank() }
 
@@ -186,10 +245,26 @@ class DrakorKita : MainAPI() {
         val isMovie = info["type"]?.contains("Movie", ignoreCase = true) == true
         val duration = info["video length"]?.let { parseClockDuration(it) }
         val season = info["season"]?.filter { it.isDigit() }?.toIntOrNull()
-        val actors = doc.select("a[href*='/all?cast=']")
-            .map { it.text().substringBefore(" as ").trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
+        // Cast links glue name and role without a space in text()
+        // ("Lee Min-kias Cha..."); ownText is the name, the child
+        // span carries "as <role>".
+        val actors = doc.select("a[href*='/all?cast=']").mapNotNull { a ->
+            val own = a.ownText().trim()
+            val full = a.text().trim()
+            val role = a.selectFirst("span")?.text()?.trim()
+                ?.replace(Regex("""(?i)^as\s+"""), "")?.ifBlank { null }
+                ?: Regex("""(?i)\bas\s+(.+)$""").find(full)?.groupValues?.getOrNull(1)?.trim()
+            val name = when {
+                own.isNotBlank() -> own
+                full.contains(" as ", ignoreCase = true) ->
+                    full.substringBefore(" as ").trim()
+                role != null && full.endsWith(role) ->
+                    full.removeSuffix(role).removeSuffix("as").trim()
+                else -> full
+            }
+            if (name.isBlank()) null
+            else ActorData(actor = Actor(name, null), roleString = role)
+        }.distinctBy { it.actor.name }
         val recommendations = doc.select("a.poster[href*=/detail/]")
             .mapNotNull { toSearchResponse(it, isMovie = false) }
             .filter { it.url != url }
@@ -242,7 +317,7 @@ class DrakorKita : MainAPI() {
                 this.tags = tags
                 this.duration = duration
                 this.recommendations = recommendations
-                addActors(actors)
+                if (actors.isNotEmpty()) this.actors = actors
             }
             TmdbHelper.enrich(response, isMovie = true)
             return response
@@ -290,7 +365,7 @@ class DrakorKita : MainAPI() {
                     info["status"]?.contains("Ended", true) == true -> ShowStatus.Completed
                 else -> ShowStatus.Ongoing
             }
-            addActors(actors)
+            if (actors.isNotEmpty()) this.actors = actors
         }
         TmdbHelper.enrich(response, isMovie = false)
         return response
