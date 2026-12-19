@@ -12,11 +12,23 @@
   <a href="https://github.com/bobapanas2/boba-cloudstream/issues/new?title=%5BBug%5D%20"><img src=".github/assets/button-lapor-bug.svg" alt="Lapor Bug — ada yang error? kabari" width="280"></a>
 </p>
 
-<p align="center"><b>Instalasi</b> — CloudStream → Settings → Extensions → Add repository, lalu tempel:</p>
+## Cara Instalasi
 
-```
-https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/repo.json
-```
+1. Pasang aplikasi [CloudStream](https://github.com/recloudstream/cloudstream/releases) di perangkat Anda.
+2. Buka CloudStream, lalu masuk ke **Settings → Extensions → Add repository**.
+3. Tempel alamat repository berikut, lalu simpan:
+
+   ```
+   https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/repo.json
+   ```
+
+4. Repository **Boba CloudStream** akan muncul di daftar Extensions. Buka repository tersebut, lalu unduh plugin situs yang diinginkan.
+5. Untuk memperbarui plugin, buka kembali **Extensions** dan jalankan pembaruan dari repository Boba CloudStream.
+
+> **Catatan:**
+> - **LayarAsia** — bila beranda gelap, buka pengaturan plugin (⚙) dan centang verifikasi Cloudflare sekali, lalu simpan.
+> - **GfyMultimedx** — detail dan putar wajib login; login dilakukan lewat pengaturan plugin (⚙) di halaman situsnya.
+> - **Pahe** — katalog saja, link putar berada di balik captcha.
 
 ## Daftar Situs
 
