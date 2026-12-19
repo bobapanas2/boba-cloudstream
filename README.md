@@ -22,6 +22,7 @@ https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/repo.json
 | <img src="https://www.google.com/s2/favicons?domain=drakor.kita.mobi&sz=16" width="16" height="16"> DrakorKita | drakor.kita.mobi | ⚠️ Development |
 | <img src="https://www.google.com/s2/favicons?domain=gfymultimedx.online&sz=16" width="16" height="16"> GfyMultimedx | gfymultimedx.online | ⚠️ Login OTP email dari pengaturan plugin (⚙) |
 | <img src="https://www.google.com/s2/favicons?domain=z4.idlixku.com&sz=16" width="16" height="16"> Idlix | z4.idlixku.com | ⚠️ Development |
+| <img src="https://www.google.com/s2/favicons?domain=tv55.juragan.film&sz=16" width="16" height="16"> Juragan Film | tv55.juragan.film | ⚠️ Development |
 | <img src="https://www.google.com/s2/favicons?domain=server-2.layar.asia&sz=16" width="16" height="16"> LayarAsia | server-2.layar.asia | ⚠️ Development |
 | <img src="https://www.google.com/s2/favicons?domain=tv1.nontondrama.vip&sz=16" width="16" height="16"> LK21 | tv1.nontondrama.vip / tv13.lk21official.cc | ⚠️ Development |
 | <img src="https://www.google.com/s2/favicons?domain=themoviebox.org&sz=16" width="16" height="16"> MovieBox | themoviebox.org | ✅ Stable |

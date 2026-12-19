@@ -1,0 +1,457 @@
+package com.indo
+
+import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
+import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
+import com.lagradost.cloudstream3.network.CloudflareKiller
+import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.Qualities
+import com.lagradost.cloudstream3.utils.loadExtractor
+import com.lagradost.cloudstream3.utils.newExtractorLink
+import com.lagradost.nicehttp.JsonAsString
+import org.json.JSONObject
+import org.jsoup.nodes.Element
+import java.net.URI
+import java.net.URLEncoder
+
+// Juragan Film (tv55.juragan.film, tema Muvipro WordPress).
+// Katalog situs ditampilkan apa adanya, tanpa penyaringan kategori.
+// Halaman detail memuat iframe pemutar icefile.web.id; tautan putar
+// diambil dari konfigurasi pemutar itu (sumber ter-seal + token putar),
+// dibuktikan langsung: token diterbitkan dan stream MP4 menjawab 206.
+class JuraganFilm : MainAPI() {
+    override var mainUrl = "https://tv55.juragan.film"
+    override var name = "Juragan Film"
+    override val hasMainPage = true
+    override var lang = "id"
+    override val hasDownloadSupport = true
+    override val supportedTypes = setOf(
+        TvType.Movie, TvType.TvSeries, TvType.AsianDrama, TvType.Anime
+    )
+
+    private val headers
+        get() = mapOf(
+            "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36",
+            "Accept-Language" to "id-ID,id;q=0.9,en;q=0.8",
+            "Referer" to "$mainUrl/"
+        )
+
+    private val cfKiller = CloudflareKiller()
+
+    override val mainPage = mainPageOf(
+        "" to "Upload Terbaru",
+        "kategori-film/box-office/" to "Film Box Office",
+        "kategori-film/ongoing/" to "Film Seri Ongoing",
+        "kategori-film/drama-serial-korea/" to "Drama Korea",
+        "kategori-film/drama-serial-china/" to "Drama China",
+        "kategori-film/drama-serial-barat/" to "Serial Barat",
+        "kategori-film/anime/" to "Anime",
+        "kategori-film/action/" to "Action",
+        "kategori-film/horror/" to "Horror",
+        "kategori-film/comedy/" to "Comedy",
+        "kategori-film/romance/" to "Romance"
+    )
+
+    private fun pageUrl(data: String, page: Int): String {
+        val pagePart = if (page <= 1) "" else "page/$page/"
+        return "$mainUrl/$data$pagePart"
+    }
+
+    private val cardSelector = "article.item"
+
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        val doc = app.get(pageUrl(request.data, page), headers = headers, interceptor = cfKiller).document
+        val items = doc.select(cardSelector).mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
+        return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
+    }
+
+    override suspend fun search(query: String): List<SearchResponse> {
+        val q = URLEncoder.encode(query.trim(), "UTF-8")
+        val doc = app.get("$mainUrl/?s=$q", headers = headers, interceptor = cfKiller).document
+        return doc.select(cardSelector).mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
+    }
+
+    private fun cleanPoster(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        return url.replace(Regex("""-\d+x\d+(?=\.(?:jpg|jpeg|png|webp))""", RegexOption.IGNORE_CASE), "")
+    }
+
+    // "Nonton Dune: Prophecy Season 1 2024 Sub Indo" -> "Dune: Prophecy Season 1"
+    // "Nonton Digger 2026 Film Seri Barat Sub Indo" -> "Digger"
+    private fun cleanTitle(raw: String): String {
+        var title = raw.trim()
+            .replace(Regex("""^(?:Permalink (?:ke|to):|Nonton(?: Film)?)\s*""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*Sub(?:title)?\s*Indo(?:nesia)?.*$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+        title = title.replace(
+            Regex("""\s+(?:19|20)\d{2}\s+(?:Film Seri\b.*|Drama\b.*|Serial\b.*)$""", RegexOption.IGNORE_CASE), ""
+        ).trim()
+        title = title.replace(Regex("""\s+(?:19|20)\d{2}$"""), "").trim()
+        return title
+    }
+
+    private fun yearOf(raw: String): Int? =
+        Regex("""\b((?:19|20)\d{2})\b""").findAll(raw).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
+
+    private fun Element.imageUrl(): String? {
+        val src = attr("data-src").ifBlank { attr("data-lazy-src") }.ifBlank { attr("src") }
+        return cleanPoster(fixUrlNull(src))
+    }
+
+    private fun toSearchResponse(element: Element): SearchResponse? {
+        val linkEl = element.selectFirst("h2.entry-title a, .entry-title a, .content-thumbnail a") ?: return null
+        val href = fixUrlNull(linkEl.attr("href")) ?: return null
+        if (!href.startsWith(mainUrl)) return null
+
+        val rawTitle = element.selectFirst(".entry-title a")?.text()?.trim()?.ifBlank { null }
+            ?: linkEl.attr("title").trim().ifBlank { null }
+            ?: return null
+        val title = cleanTitle(rawTitle)
+        if (title.isBlank()) return null
+
+        val poster = element.selectFirst(".content-thumbnail img, img")?.imageUrl()
+        val score = element.selectFirst(".gmr-rating-item")?.text()?.trim()?.toDoubleOrNull()
+        val year = yearOf(rawTitle)
+        val quality = element.selectFirst(".gmr-quality-item a, .gmr-quality-item")?.text()?.trim()
+        val isSeries = href.contains("/film-seri/") ||
+            element.selectFirst(".gmr-posttype-item")?.text()?.contains("Serial", true) == true ||
+            element.selectFirst(".gmr-episode-item") != null
+
+        return if (isSeries) {
+            newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
+                this.posterUrl = poster
+                this.year = year
+                score?.let { this.score = Score.from10(it) }
+            }
+        } else {
+            newMovieSearchResponse(title, href, TvType.Movie) {
+                this.posterUrl = poster
+                this.year = year
+                score?.let { this.score = Score.from10(it) }
+                if (!quality.isNullOrBlank()) addQuality(quality)
+            }
+        }
+    }
+
+    override suspend fun load(url: String): LoadResponse {
+        // Episode series adalah halaman turunan /2/, /3/, ... dari halaman
+        // series; muat halaman induknya agar semua episode tampil.
+        val baseUrl = url.replace(Regex("""/\d+/?$"""), "/")
+        val doc = app.get(baseUrl, headers = headers, interceptor = cfKiller).document
+
+        val rawTitle = doc.selectFirst(".gmr-movie-data .entry-title, h3.entry-title, h1.entry-title, h1")
+            ?.text()?.trim() ?: name
+        val title = cleanTitle(rawTitle)
+        val poster = cleanPoster(doc.selectFirst("meta[property='og:image']")?.attr("content"))
+            ?: doc.selectFirst(".gmr-movie-data img, figure.pull-left img")?.imageUrl()
+        val plot = doc.selectFirst(".entry-content-single, .entry-content[itemprop=description]")
+            ?.text()?.trim()?.ifBlank { null }
+            ?: doc.selectFirst("meta[property='og:description']")?.attr("content")?.trim()
+        val score = doc.selectFirst("[itemprop='ratingValue']")?.text()?.trim()?.toDoubleOrNull()
+        val year = doc.selectFirst("a[href*='/tahun/']")?.text()?.trim()?.toIntOrNull()
+            ?: yearOf(rawTitle)
+        val duration = parseDuration(doc.selectFirst(".gmr-movie-runtime")?.text())
+        val tags = doc.select(".gmr-movie-innermeta a[href*='/kategori-film/']")
+            .map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
+        val actors = doc.select("[itemprop='actors'] [itemprop='name']")
+            .map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
+        val trailer = doc.select("iframe[src*='youtube.com/embed/'], a[href*='youtube.com/watch'], a[href*='youtu.be/']")
+            .firstNotNullOfOrNull { el ->
+                val href = el.attr("src").ifBlank { el.attr("href") }
+                Regex("""(?:youtube\.com/(?:watch\?v=|embed/|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])""")
+                    .find(href)?.groupValues?.getOrNull(1)
+            }?.let { "https://www.youtube.com/watch?v=$it" }
+        val recommendations = doc.select(cardSelector)
+            .mapNotNull { toSearchResponse(it) }
+            .distinctBy { it.url }
+            .filterNot { it.url.trimEnd('/') == baseUrl.trimEnd('/') }
+
+        // Tombol episode: .jf-eps-wrap berisi nomor 1..N, episode N>1 di
+        // halaman turunan baseUrl + "N/".
+        val episodeNumbers = doc.select(".jf-eps-wrap a, .jf-eps-wrap span.post-page-numbers")
+            .mapNotNull { it.text().trim().toIntOrNull() }
+            .distinct().sorted()
+        val isSeries = baseUrl.contains("/film-seri/") || episodeNumbers.size > 1
+        val season = Regex("""Season\s*(\d+)""", RegexOption.IGNORE_CASE)
+            .find(rawTitle)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+
+        val response = if (isSeries) {
+            val numbers = episodeNumbers.ifEmpty { listOf(1) }
+            val episodes = numbers.map { ep ->
+                val epUrl = if (ep <= 1) baseUrl else baseUrl.trimEnd('/') + "/$ep/"
+                newEpisode(epUrl) {
+                    this.name = "Episode $ep"
+                    this.season = season
+                    this.episode = ep
+                }
+            }
+            newTvSeriesLoadResponse(title, baseUrl, TvType.TvSeries, episodes) {
+                this.posterUrl = poster
+                this.plot = plot
+                this.year = year
+                this.tags = tags
+                this.duration = duration
+                this.recommendations = recommendations
+                addActors(actors)
+                addTrailer(trailer)
+                score?.let { this.score = Score.from10(it) }
+            }
+        } else {
+            newMovieLoadResponse(title, baseUrl, TvType.Movie, baseUrl) {
+                this.posterUrl = poster
+                this.plot = plot
+                this.year = year
+                this.tags = tags
+                this.duration = duration
+                this.recommendations = recommendations
+                addActors(actors)
+                addTrailer(trailer)
+                score?.let { this.score = Score.from10(it) }
+            }
+        }
+        TmdbHelper.enrich(response, isMovie = !isSeries)
+        return response
+    }
+
+    // "Duration: 120 Min", "1 hr. 10 min" -> menit.
+    private fun parseDuration(text: String?): Int? {
+        if (text.isNullOrBlank()) return null
+        val hours = Regex("""(\d+)\s*(?:hr|jam)\b""", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val minutes = Regex("""(\d+)\s*(?:mins?|menit)\b""", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val total = hours * 60 + minutes
+        return total.takeIf { it > 0 }
+    }
+
+    private fun qualityOf(text: String?): Int = when {
+        text == null -> Qualities.Unknown.value
+        text.contains("2160") -> Qualities.P2160.value
+        text.contains("1440") -> Qualities.P1440.value
+        text.contains("1080") -> Qualities.P1080.value
+        text.contains("720") -> Qualities.P720.value
+        text.contains("480") -> Qualities.P480.value
+        text.contains("360") -> Qualities.P360.value
+        else -> Qualities.Unknown.value
+    }
+
+    // --- Pemutar icefile.web.id -------------------------------------------
+    // Konfigurasi pemutar adalah JSON "var C={...}"; daftar sumber di
+    // field _s ter-seal XOR keystream yang diturunkan dari guardSalt,
+    // host, dan awalan path "/embed/". Token putar diminta ke embTokUrl
+    // dengan bukti hashGuardRule atas challenge + host/path/framed/pk.
+
+    private fun hashGuardRule(salt: String, value: String): String {
+        val data = "$salt|$value"
+        var h1 = 2166136261L
+        var h2 = 2166136261L
+        for (i in data.indices) {
+            val c = data[i].code.toLong()
+            h1 = ((h1 xor c) * 16777619L) and 0xFFFFFFFFL
+            h2 = ((h2 xor (c + i + 1)) * 16777619L) and 0xFFFFFFFFL
+        }
+        return "%08x%08x".format(h1, h2)
+    }
+
+    private fun unsealSources(b64: String, salt: String, host: String): JSONObject? {
+        return try {
+            val raw = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+            val ks = "$salt|${host.lowercase()}|/embed/|0"
+            var s0 = 2166136261L
+            var s1 = 0x9e3779b9L
+            var s2 = 0x85ebca6bL
+            var s3 = 0xc2b2ae35L
+            val mask = 0xFFFFFFFFL
+            for (ki in ks.indices) {
+                val ch = ks[ki].code.toLong()
+                s0 = ((s0 xor ch) * 16777619L) and mask
+                s1 = ((s1 xor ((ch + ki + 1) and 0xFFFFL)) * 2246822519L) and mask
+                s2 = (s2 xor ((s0 ushr 11) or ((s1 shl 21) and mask))) and mask
+                s3 = ((s3 + s2 + ch + 1) * 3266489917L) and mask
+            }
+            if (s0 == 0L) s0 = 0x12345678L
+            if (s1 == 0L) s1 = 0x9abcdef0L
+            if (s2 == 0L) s2 = 0x0fedcba9L
+            if (s3 == 0L) s3 = 0x87654321L
+            for (bi in raw.indices) {
+                var t = s3
+                val x = s0
+                s3 = s2; s2 = s1; s1 = x
+                t = t xor ((t shl 11) and mask); t = t and mask; t = t xor (t ushr 8)
+                s0 = (t xor x xor (x ushr 19)) and mask
+                raw[bi] = (raw[bi].toInt() xor (s0 and 0xFFL).toInt()).toByte()
+            }
+            if (raw.size < 5) return null
+            JSONObject(String(raw, 4, raw.size - 4, Charsets.UTF_8))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // Ambil objek JSON sesudah "var C=" dengan menyeimbangkan kurung kurawal.
+    private fun extractPlayerConfig(html: String): JSONObject? {
+        val marker = html.indexOf("var C={")
+        if (marker < 0) return null
+        val start = html.indexOf('{', marker)
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in start until html.length) {
+            val c = html[i]
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    c == '\\' -> escaped = true
+                    c == '"' -> inString = false
+                }
+            } else {
+                when (c) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) {
+                            return try {
+                                JSONObject(html.substring(start, i + 1))
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    override suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val doc = runCatching {
+            app.get(data, headers = headers, interceptor = cfKiller).document
+        }.getOrNull() ?: return false
+
+        var found = false
+        val counting: (ExtractorLink) -> Unit = { link ->
+            found = true
+            callback(link)
+        }
+
+        val embedUrls = doc.select("iframe[src]")
+            .mapNotNull { fixUrlNull(it.attr("src")) }
+            .filter { !it.contains("youtube.com") && !it.contains("youtu.be") }
+            .distinct()
+
+        for (embedUrl in embedUrls) {
+            if (embedUrl.contains("icefile.web.id")) {
+                runCatching { loadIcefile(embedUrl, data, subtitleCallback, counting) }
+            } else {
+                runCatching { loadExtractor(embedUrl, data, subtitleCallback, counting) }
+            }
+        }
+        return found
+    }
+
+    private suspend fun loadIcefile(
+        embedUrl: String,
+        refererPage: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val uri = URI(embedUrl)
+        val host = uri.host ?: return
+        val origin = "${uri.scheme}://$host"
+        val html = app.get(
+            embedUrl,
+            headers = headers + ("Referer" to refererPage)
+        ).text
+        val config = extractPlayerConfig(html) ?: return
+        val sealed = config.optString("_s").ifBlank { return }
+        val salt = config.optString("guardSalt")
+        val payload = unsealSources(sealed, salt, host) ?: return
+        val sources = payload.optJSONArray("sources") ?: return
+        val pk = payload.optString("pk")
+
+        // Minta token putar; tanpa token stream menjawab 403.
+        var playToken = ""
+        val challenge = config.optString("embChal")
+        val tokenPath = config.optString("embTokUrl")
+        if (challenge.isNotBlank() && tokenPath.isNotBlank() && pk.isNotBlank()) {
+            val path = uri.path.trimEnd('/').lowercase()
+            val proof = hashGuardRule(challenge, "emb:${host.lowercase()}:$path:1:$pk")
+            val body = JSONObject()
+                .put("challenge", challenge)
+                .put("proof", proof)
+                .put("host", host.lowercase())
+                .put("path", path)
+                .put("framed", 1)
+                .toString()
+            val response = runCatching {
+                app.post(
+                    origin + tokenPath,
+                    headers = headers + mapOf(
+                        "Referer" to embedUrl,
+                        "Content-Type" to "application/json",
+                        "X-Requested-With" to "fetch"
+                    ),
+                    json = JsonAsString(body)
+                ).text
+            }.getOrNull()
+            if (response != null) {
+                playToken = runCatching {
+                    JSONObject(response).optJSONObject("data")?.optString("playToken").orEmpty()
+                }.getOrDefault("")
+            }
+        }
+
+        // Subtitle lunak bila pemutar menyediakannya (umumnya hardsub).
+        val subtitles = config.optJSONArray("subtitles")
+        if (subtitles != null) {
+            for (i in 0 until subtitles.length()) {
+                val sub = subtitles.optJSONObject(i) ?: continue
+                val subUrl = sub.optString("url").ifBlank { sub.optString("file") }
+                if (subUrl.isBlank()) continue
+                val label = sub.optString("label")
+                    .ifBlank { sub.optString("language") }
+                    .ifBlank { sub.optString("lang") }
+                    .ifBlank { "Subtitle" }
+                subtitleCallback(
+                    newSubtitleFile(label, if (subUrl.startsWith("http")) subUrl else origin + subUrl)
+                )
+            }
+        }
+
+        for (i in 0 until sources.length()) {
+            val source = sources.optJSONObject(i) ?: continue
+            val kind = source.optString("kind")
+            if (kind == "audio") continue
+            val rawUrl = source.optString("url")
+            if (rawUrl.isBlank()) continue
+            val label = source.optString("label").ifBlank { kind }
+            val isHls = kind == "hls" || rawUrl.contains(".m3u8")
+            var streamUrl = if (rawUrl.startsWith("http")) rawUrl else origin + rawUrl
+            val params = mutableListOf<String>()
+            if (!isHls && streamUrl.contains("/api/v1/media/")) params.add("inline=1")
+            if (playToken.isNotBlank()) params.add("playToken=" + URLEncoder.encode(playToken, "UTF-8"))
+            if (params.isNotEmpty()) {
+                streamUrl += (if (streamUrl.contains("?")) "&" else "?") + params.joinToString("&")
+            }
+            callback(
+                newExtractorLink(
+                    name,
+                    "$name $label",
+                    streamUrl,
+                    type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                ) {
+                    this.quality = qualityOf(label + " " + source.optString("res"))
+                    this.referer = embedUrl
+                    this.headers = mapOf("Referer" to embedUrl)
+                }
+            )
+        }
+    }
+}

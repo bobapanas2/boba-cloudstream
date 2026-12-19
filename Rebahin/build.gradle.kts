@@ -1,7 +1,7 @@
-version = 5
+version = 6
 cloudstream {
     language = "id"
-    authors = listOf("ExtremeBoy")
+    authors = listOf("Boba CloudStream")
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "AsianDrama", "Anime")
     iconUrl = "https://www.google.com/s2/favicons?domain=rebahin21.cloud&sz=%size%"

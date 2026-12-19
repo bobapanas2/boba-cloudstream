@@ -35,7 +35,7 @@ subprojects {
 
     cloudstream {
         setRepo(System.getenv("GITHUB_REPOSITORY") ?: "https://github.com/ExtremeBoyGG/nonton-indo")
-        authors = listOf("ExtremeBoy")
+        authors = listOf("Boba CloudStream")
     }
 
     android {

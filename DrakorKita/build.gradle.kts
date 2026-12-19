@@ -1,8 +1,8 @@
-version = 1
+version = 2
 
 cloudstream {
     language = "id"
-    authors = listOf("ExtremeBoy")
+    authors = listOf("Boba CloudStream")
     description = "Drama Korea subtitle Indonesia dari DrakorKita"
     status = 1
     tvTypes = listOf("AsianDrama", "TvSeries", "Movie")

@@ -1,8 +1,8 @@
-version = 2
+version = 3
 
 cloudstream {
     language = "id"
-    authors = listOf("ExtremeBoy")
+    authors = listOf("Boba CloudStream")
     description = "Drama Asia dari Oppadrama"
     status = 1
     tvTypes = listOf("AsianDrama", "TvSeries", "Movie")

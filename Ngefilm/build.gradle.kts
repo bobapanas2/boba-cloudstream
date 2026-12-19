@@ -1,8 +1,8 @@
-version = 2
+version = 3
 
 cloudstream {
     language = "id"
-    authors = listOf("ExtremeBoy")
+    authors = listOf("Boba CloudStream")
     description = "Film dan series dari Ngefilm21"
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "AsianDrama")
