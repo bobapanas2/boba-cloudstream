@@ -10,6 +10,7 @@
 <p align="center">
   <a href="https://github.com/bobapanas2/boba-cloudstream/issues/new?title=%5BRequest%20Situs%5D%20"><img src=".github/assets/button-request-situs.svg" alt="Request Situs — ajukan situs baru" width="280"></a>
   <a href="https://github.com/bobapanas2/boba-cloudstream/issues/new?title=%5BBug%5D%20"><img src=".github/assets/button-lapor-bug.svg" alt="Lapor Bug — ada yang error? kabari" width="280"></a>
+  <a href="https://github.com/bobapanas2/boba-cloudstream/issues"><img src=".github/assets/button-lihat-laporan.svg" alt="Lihat Laporan &amp; Request — cek progress laporan" width="280"></a>
 </p>
 
 ## Cara Instalasi
