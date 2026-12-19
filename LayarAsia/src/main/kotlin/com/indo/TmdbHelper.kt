@@ -3,6 +3,8 @@ package com.indo
 import com.lagradost.cloudstream3.Actor
 import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.MovieSearchResponse
+import com.lagradost.cloudstream3.TvSeriesSearchResponse
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
@@ -151,7 +153,8 @@ object TmdbHelper {
                     async {
                         semaphore.withPermit {
                             runCatching {
-                                val year = item.year ?: Regex("""\b(19\d{2}|20\d{2})\b""")
+                                val year = (item as? MovieSearchResponse)?.year
+                                    ?: (item as? TvSeriesSearchResponse)?.year ?: Regex("""\b(19\d{2}|20\d{2})\b""")
                                     .find(item.name)?.groupValues?.getOrNull(1)?.toIntOrNull()
                                 val poster = posterFor(
                                     item.name, item.type == TvType.Movie, year

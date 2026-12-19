@@ -66,8 +66,8 @@ class ArrowTV(private val appContext: Context) : TmdbProvider() {
     // TmdbProvider bawaan hardcode en-US dan tanpa backdrop; suntik
     // ulang metadata TMDB id-ID (fallback en) + cuplikan + sinopsis
     // episode. Judul+tahun dari TMDB sendiri, cocok ketat helper.
-    override suspend fun load(url: String): LoadResponse {
-        val response = super.load(url)
+    override suspend fun load(url: String): LoadResponse? {
+        val response = super.load(url) ?: return null
         runCatching { TmdbHelper.enrich(response, response is MovieLoadResponse) }
         return response
     }
