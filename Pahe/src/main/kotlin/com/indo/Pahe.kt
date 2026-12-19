@@ -3,6 +3,8 @@ package com.indo
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import kotlinx.coroutines.delay
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
 
@@ -31,18 +33,49 @@ class Pahe : MainAPI() {
         "$mainUrl" to "Film & Series Terbaru"
     )
 
+    // Koneksi ke Pahe kadang putus di tengah (error HTTP/2); coba
+    // sekali lagi sebelum menyerah, dengan timeout yang wajar.
+    private suspend fun fetchDoc(url: String): Document {
+        var lastError: Exception? = null
+        repeat(2) { attempt ->
+            try {
+                return app.get(url, headers = ua, timeout = 30L).document
+            } catch (e: Exception) {
+                lastError = e
+                if (attempt == 0) delay(600)
+            }
+        }
+        throw lastError ?: ErrorLoadingException("Gagal memuat halaman Pahe")
+    }
+
+    private fun cleanPoster(url: String?): String? =
+        url?.replace(
+            Regex("""-\d+x\d+(?=\.(?:jpg|jpeg|png|webp))""", RegexOption.IGNORE_CASE),
+            ""
+        )
+
+    private fun normalizeTitle(text: String): String = text
+        .lowercase()
+        .replace(Regex("""[^a-z0-9]+"""), " ")
+        .trim()
+        .replace(Regex("""\s+"""), " ")
+
     // -------------------------------------------------------------------------
     // List parsing
     // -------------------------------------------------------------------------
 
-    private fun parseListItem(el: Element): SearchResponse? {
+    // Pasangan respons + kunci dedupe (judul ternormalisasi + tahun +
+    // tipe) agar varian kualitas rilisan yang sama tidak tampil dobel.
+    private fun parseListItem(el: Element): Pair<SearchResponse, String>? {
         val a = el.selectFirst("h2.post-box-title a[href], h2 a[href], h3 a[href]")
             ?: return null
         val href = a.attr("href").ifBlank { null } ?: return null
         val rawTitle = a.text().trim().ifBlank { null } ?: return null
-        val poster = el.selectFirst("img.wp-post-image, img")
-            ?.let { it.attr("src").ifBlank { it.attr("data-src") } }
-            ?.ifBlank { null }
+        val poster = cleanPoster(
+            el.selectFirst("img.wp-post-image, img")
+                ?.let { it.attr("src").ifBlank { it.attr("data-src") } }
+                ?.ifBlank { null }
+        )
 
         val isSeries = rawTitle.contains("Season", true) ||
             rawTitle.contains("Episode", true) ||
@@ -67,7 +100,8 @@ class Pahe : MainAPI() {
                 .ifBlank { title }
         }
 
-        return if (isSeries) {
+        val dedupeKey = "${normalizeTitle(title)}|${year ?: 0}|${if (isSeries) "tv" else "movie"}"
+        val response = if (isSeries) {
             newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
                 this.posterUrl = poster
                 this.year = year
@@ -78,6 +112,7 @@ class Pahe : MainAPI() {
                 this.year = year
             }
         }
+        return response to dedupeKey
     }
 
     private fun listNodes(doc: org.jsoup.nodes.Document): List<Element> {
@@ -95,14 +130,18 @@ class Pahe : MainAPI() {
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val targetUrl = if (page <= 1) "$mainUrl/" else "$mainUrl/page/$page/"
-        val doc = app.get(targetUrl, headers = ua).document
-        val home = listNodes(doc).mapNotNull { parseListItem(it) }.distinctBy { it.url }
+        val doc = fetchDoc(targetUrl)
+        val home = listNodes(doc).mapNotNull { parseListItem(it) }
+            .distinctBy { it.second }
+            .map { it.first }
         return newHomePageResponse(request.name, home)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val doc = app.get("$mainUrl/?s=${URLEncoder.encode(query, "UTF-8")}", headers = ua).document
-        return listNodes(doc).mapNotNull { parseListItem(it) }.distinctBy { it.url }
+        val doc = fetchDoc("$mainUrl/?s=${URLEncoder.encode(query, "UTF-8")}")
+        return listNodes(doc).mapNotNull { parseListItem(it) }
+            .distinctBy { it.second }
+            .map { it.first }
     }
 
     // -------------------------------------------------------------------------
@@ -125,19 +164,33 @@ class Pahe : MainAPI() {
         .trim(' ', '-', '\u2013', '\u2014')
 
     override suspend fun load(url: String): LoadResponse {
-        val doc = app.get(url, headers = ua).document
+        val doc = fetchDoc(url)
 
-        val rawTitle = doc.selectFirst(".imdbwp__title")?.text()?.trim()
-            ?: doc.selectFirst("h1.post-title")?.text()?.trim()
-            ?: doc.selectFirst("h1.entry-title")?.text()?.trim()
-            ?: doc.selectFirst("h1")?.text()?.trim()
-            ?: throw ErrorLoadingException("Title not found")
+        // Judul utama halaman adalah h1.post-title. Judul IMDbWP bisa
+        // berupa judul episode ("Episode #4.1"), jadi ia hanya cadangan
+        // dan pola episode seperti itu selalu ditolak.
+        val episodeTitlePattern = Regex("""^Episode\s*#""", RegexOption.IGNORE_CASE)
+        val rawTitle = listOf(
+            doc.selectFirst("h1.post-title")?.text(),
+            doc.selectFirst("h1.entry-title")?.text(),
+            doc.selectFirst(".imdbwp__title")?.text(),
+            doc.selectFirst("h1")?.text()
+        ).firstNotNullOfOrNull { candidate ->
+            candidate?.trim()?.takeIf {
+                it.isNotBlank() && !episodeTitlePattern.containsMatchIn(it)
+            }
+        } ?: throw ErrorLoadingException("Title not found")
 
         val title = cleanTitle(rawTitle).ifBlank { rawTitle }
 
         // Metadata dari plugin IMDbWP
         val headerText = doc.selectFirst("div.imdbwp__header")?.text().orEmpty()
-        val releaseYear = Regex("(?:19|20)\\d{2}").find(headerText)?.value?.toIntOrNull()
+        // Tahun rilis adalah (yyyy) dalam kurung; tahun pertama di
+        // header bisa bagian judul itu sendiri ("1917" rilis 2019).
+        val releaseYear = Regex("""\(((?:19|20)\d{2})\)""").find(headerText)
+            ?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: Regex("""\(((?:19|20)\d{2})\)""").find(rawTitle)
+                ?.groupValues?.getOrNull(1)?.toIntOrNull()
         val rating = doc.selectFirst("span.imdbwp__star")?.text()?.trim()
             ?.replace(",", ".")?.toDoubleOrNull()
 
@@ -150,9 +203,11 @@ class Pahe : MainAPI() {
         val synopsis = doc.selectFirst("div.imdbwp__teaser")?.text()?.trim()?.ifBlank { null }
             ?: doc.selectFirst("div.entry > p")?.text()?.trim()
 
-        val poster = doc.selectFirst("img.imdbwp__img")?.attr("src")?.ifBlank { null }
-            ?: doc.selectFirst("div.entry img, img.wp-post-image, img")
-                ?.let { it.attr("src").ifBlank { it.attr("data-src") } }?.ifBlank { null }
+        val poster = cleanPoster(
+            doc.selectFirst("img.imdbwp__img")?.attr("src")?.ifBlank { null }
+                ?: doc.selectFirst("div.entry img, img.wp-post-image, img")
+                    ?.let { it.attr("src").ifBlank { it.attr("data-src") } }?.ifBlank { null }
+        )
 
         // Durasi: span pertama imdbwp__meta, bentuk "166 min" (genre span kedua).
         val durationText = doc.selectFirst("div.imdbwp__meta")?.select("span")
@@ -175,7 +230,7 @@ class Pahe : MainAPI() {
             for (label in labels) {
                 val match = Regex("""(?i)\b$label\s*:\s*([^|•]+)""").find(footerText) ?: continue
                 val segment = match.groupValues[1].replace(
-                    Regex("""(?i)\b(Directors?|Sutradara|Stars?|Cast|Pemeran|Writers?|Penulis)\s*:.*$"""),
+                    Regex("""(?i)\b(Directors?|Sutradara|Creators?|Stars?|Cast|Pemeran|Actors?|Writers?|Penulis)\s*:.*$"""),
                     ""
                 )
                 val names = segment.split(",")
@@ -185,8 +240,8 @@ class Pahe : MainAPI() {
             }
             return emptyList()
         }
-        val directors = labeledNames("Directors?", "Sutradara")
-        var cast = labeledNames("Stars?", "Cast", "Pemeran")
+        val directors = labeledNames("Directors?", "Sutradara", "Creators?")
+        var cast = labeledNames("Stars?", "Cast", "Pemeran", "Actors?")
         if (cast.isEmpty() && directors.isEmpty() && footer != null) {
             cast = footer.select("a").map { it.text().trim() }
                 .filter { it.length in 2..50 && it.any { ch -> ch.isLetter() } }
@@ -219,20 +274,54 @@ class Pahe : MainAPI() {
         val blocks = doc.select("div.box-inner-block")
         val episodes = mutableListOf<Episode>()
 
+        // Episode hanya dari awal blok unduhan: "Episode 5 ..." di awal
+        // teks. Sebutan bebas di tengah teks (sinopsis, "Per Episode
+        // 700 MB") bukan daftar episode dan tidak boleh jadi episode.
+        val epStartRegex = Regex(
+            """^\s*Episode\s+(\d+)\b(?!\s*(?:MB|GB)\b)""",
+            RegexOption.IGNORE_CASE
+        )
+        val epRangeRegex = Regex(
+            """^\s*Episode\s+(\d+)\s*[-\u2013]\s*(\d+)\b(?!\s*(?:MB|GB)\b)""",
+            RegexOption.IGNORE_CASE
+        )
+        val batchRegex = Regex("""\b(\d{1,3})\s+Eps\b""", RegexOption.IGNORE_CASE)
+        fun addEpisode(epNum: Int) {
+            if (epNum !in 1..500) return
+            // Data beda per episode (url#ep=N) supaya tiap episode
+            // tercatat sebagai entri sendiri, bukan URL yang sama semua.
+            episodes.add(
+                newEpisode("$url#ep=$epNum") {
+                    this.name = "Episode $epNum"
+                    this.season = seasonNo
+                    this.episode = epNum
+                }
+            )
+        }
         blocks.forEach { block ->
             val blockText = block.text()
-            val epMatch = Regex("""(?:Episode|Ep)\s*(\d+)""", RegexOption.IGNORE_CASE).find(blockText)
-            if (epMatch != null) {
-                val epNum = epMatch.groupValues[1].toIntOrNull()
-                // Data beda per episode (url#ep=N) supaya tiap episode
-                // tercatat sebagai entri sendiri, bukan URL yang sama semua.
-                episodes.add(
-                    newEpisode("$url#ep=${epNum ?: episodes.size + 1}") {
-                        this.name = "Episode ${epNum ?: ""}".trim()
-                        this.season = seasonNo
-                        this.episode = epNum
+            val range = epRangeRegex.find(blockText)
+            val single = if (range == null) epStartRegex.find(blockText) else null
+            when {
+                range != null -> {
+                    val from = range.groupValues[1].toIntOrNull()
+                    val to = range.groupValues[2].toIntOrNull()
+                    if (from != null && to != null && to >= from && to - from <= 200) {
+                        for (ep in from..to) addEpisode(ep)
                     }
-                )
+                }
+                single != null -> {
+                    single.groupValues[1].toIntOrNull()?.let { addEpisode(it) }
+                }
+                else -> {
+                    // Batch lengkap "16 Eps" tanpa rincian per episode:
+                    // buat placeholder episode 1..N.
+                    val batch = batchRegex.find(blockText)
+                        ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    if (batch != null && batch in 2..200) {
+                        for (ep in 1..batch) addEpisode(ep)
+                    }
+                }
             }
         }
         val sortedEpisodes = episodes

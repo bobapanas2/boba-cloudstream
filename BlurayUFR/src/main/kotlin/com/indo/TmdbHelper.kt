@@ -17,9 +17,10 @@ import java.util.concurrent.ConcurrentHashMap
  * Aturan pencocokan ketat (film A tidak boleh berisi film B):
  * kandidat TMDB hanya dipakai bila judul ternormalisasi sama persis
  * dengan judul situs (atau judul aslinya) DAN tahunnya cocok bila
- * tahun situs diketahui (selisih 1 tahun ditoleransi hanya bila
- * kandidat judul-persisnya tunggal, untuk series yang tahun musimnya
- * beda dari tahun tayang pertama). Ragu = tidak menempel apa pun.
+ * tahun situs diketahui (selisih 1 tahun ditoleransi hanya untuk
+ * series (!isMovie) dan hanya bila kandidat judul-persisnya tunggal,
+ * karena tahun musim bisa beda dari tahun tayang pertama; untuk film
+ * tahun harus sama persis). Ragu = tidak menempel apa pun.
  *
  * Hanya mengisi field yang kosong/miskin, tidak menimpa data situs
  * yang sudah bagus, dan tidak menyentuh jalur putar.
@@ -86,7 +87,9 @@ object TmdbHelper {
 
     suspend fun getMetadata(title: String, isMovie: Boolean, year: Int?): TmdbMetadata? {
         val cleanTitle = cleanTitle(title)
-        if (cleanTitle.isBlank()) return null
+        // Judul yang ternormalisasi kosong (hanya tanda baca/simbol)
+        // tidak boleh dicocokkan: semua kandidat kosong akan terlihat sama.
+        if (cleanTitle.isBlank() || normalize(cleanTitle).isBlank()) return null
         val cacheKey = "${if (isMovie) "movie" else "tv"}|${normalize(cleanTitle)}|${year ?: 0}"
         cache[cacheKey]?.let { return it }
         if (cacheKey in missCache) return null
@@ -94,7 +97,10 @@ object TmdbHelper {
         val result = try {
             fetchMetadata(cleanTitle, isMovie, year)
         } catch (_: Exception) {
-            null
+            // Kegagalan jaringan/parsing bukan bukti tidak ada kandidat:
+            // jangan simpan sebagai miss agar percobaan berikutnya bisa
+            // mencoba lagi, bukan terkunci null selamanya.
+            return null
         }
         if (result != null) cache[cacheKey] = result else missCache.add(cacheKey)
         return result
@@ -249,6 +255,7 @@ object TmdbHelper {
         isMovie: Boolean
     ): JSONObject? {
         if (results == null || results.length() == 0) return null
+        if (wantedNormalized.isBlank()) return null
         val exact = mutableListOf<JSONObject>()
         for (i in 0 until results.length()) {
             val item = results.optJSONObject(i) ?: continue
@@ -258,7 +265,10 @@ object TmdbHelper {
                 item.optString("original_title"),
                 item.optString("original_name")
             )
-            if (names.any { it.isNotBlank() && normalize(it) == wantedNormalized }) {
+            if (names.any {
+                    it.isNotBlank() && normalize(it).isNotBlank() &&
+                        normalize(it) == wantedNormalized
+                }) {
                 exact.add(item)
             }
         }
@@ -273,9 +283,10 @@ object TmdbHelper {
         val sameYear = exact.filter { candidateYear(it) == year }
         if (sameYear.size == 1) return sameYear[0]
         if (sameYear.size > 1) return null
-        // Selisih 1 tahun hanya bila kandidat judul-persis tunggal
-        // (series: tahun musim vs tahun tayang pertama).
-        if (exact.size == 1) {
+        // Selisih 1 tahun hanya untuk series dan hanya bila kandidat
+        // judul-persis tunggal (tahun musim vs tahun tayang pertama).
+        // Film tahunnya harus sama persis.
+        if (!isMovie && exact.size == 1) {
             val cy = candidateYear(exact[0])
             if (cy != null && kotlin.math.abs(cy - year) == 1) return exact[0]
         }

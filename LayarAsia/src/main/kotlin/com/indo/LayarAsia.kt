@@ -54,29 +54,66 @@ class LayarAsia : MainAPI() {
             lower.contains("attention required")
     }
 
-    private suspend fun fetchText(url: String, reqHeaders: Map<String, String> = headers): String {
-        // Sudah pernah lolos verifikasi: langsung jalur killer agar
-        // cookie clearance ikut terkirim.
-        if (cfKiller.savedCookies.isNotEmpty()) {
-            val solved = cfMutex.withLock {
-                app.get(url, headers = reqHeaders, interceptor = cfKiller, timeout = 60L).text
-            }
-            if (!isChallenge(solved)) return solved
+    private fun hostOf(url: String): String =
+        Regex("""https?://([^/]+)""").find(url)?.groupValues?.getOrNull(1)
+            ?.lowercase().orEmpty()
+
+    // Cookie clearance hanya relevan untuk host yang sama; ceknya
+    // per-host, bukan global. Domain embed selalu jalur biasa langsung.
+    private fun hasClearanceFor(url: String): Boolean {
+        val host = hostOf(url)
+        if (host.isBlank()) return false
+        return cfKiller.savedCookies[host]?.isNotEmpty() == true
+    }
+
+    // Mengembalikan (kode HTTP, teks). 404 diteruskan apa adanya agar
+    // pemanggil bisa mengosongkan hasil, bukan melempar error.
+    private suspend fun fetchResponse(
+        url: String,
+        reqHeaders: Map<String, String> = headers
+    ): Pair<Int, String> {
+        suspend fun killer(): Pair<Int, String> = cfMutex.withLock {
+            // Cek ulang clearance di dalam mutex: coroutine lain mungkin
+            // baru saja menyelesaikan challenge selagi menunggu giliran,
+            // dan permintaan ini tetap lewat killer agar cookie ikut.
+            hasClearanceFor(url)
+            val res = app.get(
+                url, headers = reqHeaders, interceptor = cfKiller, timeout = 30L
+            )
+            res.code to res.text
+        }
+        if (hostOf(url) != hostOf(mainUrl)) {
+            val res = app.get(url, headers = reqHeaders, timeout = 20L)
+            return res.code to res.text
+        }
+        // Sudah pernah lolos verifikasi untuk host ini: langsung jalur
+        // killer agar cookie clearance ikut terkirim.
+        if (hasClearanceFor(url)) {
+            val solved = killer()
+            if (!isChallenge(solved.second)) return solved
+            // Sudah challenge walau lewat killer: jangan ulangi killer
+            // lagi (timeout menumpuk), laporkan apa adanya.
+            throw ErrorLoadingException("LayarAsia masih tertahan verifikasi Cloudflare. Coba lagi sebentar lagi.")
         }
         val plain = try {
-            app.get(url, headers = reqHeaders, timeout = 20L).text
+            val res = app.get(url, headers = reqHeaders, timeout = 20L)
+            res.code to res.text
         } catch (_: Exception) {
             null
         }
-        if (!plain.isNullOrBlank() && !isChallenge(plain)) return plain
-        val solved = cfMutex.withLock {
-            app.get(url, headers = reqHeaders, interceptor = cfKiller, timeout = 60L).text
+        if (plain != null && plain.second.isNotBlank() && !isChallenge(plain.second)) {
+            return plain
         }
-        if (isChallenge(solved)) {
+        if (plain != null && plain.first == 404) return plain
+        val solved = killer()
+        if (isChallenge(solved.second)) {
             throw ErrorLoadingException("LayarAsia masih tertahan verifikasi Cloudflare. Coba lagi sebentar lagi.")
         }
         return solved
     }
+
+    private suspend fun fetchText(url: String, reqHeaders: Map<String, String> = headers): String =
+        fetchResponse(url, reqHeaders).second
 
     private suspend fun fetchDoc(url: String): Document =
         Jsoup.parse(fetchText(url), url)
@@ -98,30 +135,38 @@ class LayarAsia : MainAPI() {
             "${base.trimEnd('/')}/page/$page/"
         }
 
-        var doc = fetchDoc(url)
-        var items = doc.select("article.bs, .listupd article, .film-item, article")
+        val (code, html) = fetchResponse(url)
+        if (code == 404) {
+            return newHomePageResponse(request.name, emptyList(), hasNext = false)
+        }
+        var doc = Jsoup.parse(html, url)
+        var items = doc.select("article.bs, .listupd article, .film-item")
             .mapNotNull { toSearchResponse(it) }
             .distinctBy { it.url }
         // Seksi pertama (beranda) memuat sangat banyak kartu; batasi agar ringan.
-        // Jalur arsip movie bisa berbeda antar tema; coba bentuk query.
-        if (items.isEmpty() && base.contains("/type/movie")) {
-            doc = fetchDoc("$mainUrl/series/?type=movie&order=latest")
-            items = doc.select("article.bs, .listupd article, .film-item, article")
+        // Jalur arsip movie bisa berbeda antar tema; coba bentuk query,
+        // hanya untuk halaman pertama agar halaman berikutnya tidak
+        // mengulang isi yang sama, dan page tetap diteruskan.
+        if (items.isEmpty() && base.contains("/type/movie") && page <= 1) {
+            doc = fetchDoc("$mainUrl/series/?type=movie&order=latest&page=$page")
+            items = doc.select("article.bs, .listupd article, .film-item")
                 .mapNotNull { toSearchResponse(it) }
                 .distinctBy { it.url }
         }
         if (base == "$mainUrl/") items = items.take(40)
-        if (items.isEmpty()) {
+        if (items.isEmpty() && page <= 1) {
             throw ErrorLoadingException("Katalog LayarAsia kosong dari server. Coba lagi sebentar lagi.")
         }
-        return newHomePageResponse(request.name, items)
+        return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
         val url = "$mainUrl/?s=$encoded"
-        val doc = fetchDoc(url)
-        return doc.select("article.bs, .listupd article, article")
+        val (code, html) = fetchResponse(url)
+        if (code == 404) return emptyList()
+        val doc = Jsoup.parse(html, url)
+        return doc.select("article.bs, .listupd article, .film-item")
             .mapNotNull { toSearchResponse(it) }
             .distinctBy { it.url }
     }
@@ -135,6 +180,16 @@ class LayarAsia : MainAPI() {
             .trim()
     }
 
+    // Poster lazy: data-src adalah gambar asli, src sering placeholder.
+    private fun Element.posterAttr(): String? {
+        val candidates = listOf(
+            attr("data-src"), attr("data-lazy-src"), attr("src")
+        ).map { it.trim() }.filter { it.isNotBlank() }
+        return candidates.firstOrNull {
+            !it.startsWith("data:") && !it.contains("placeholder", ignoreCase = true)
+        } ?: candidates.firstOrNull()
+    }
+
     private fun toSearchResponse(element: Element): SearchResponse? {
         val a = element.selectFirst("a[href]") ?: return null
         val rawHref = a.attr("href").trim()
@@ -142,9 +197,7 @@ class LayarAsia : MainAPI() {
         val href = fixUrlNull(rawHref) ?: return null
 
         val img = element.selectFirst("img")
-        val poster = img?.attr("src")?.ifBlank { null }
-            ?: img?.attr("data-src")?.ifBlank { null }
-            ?: img?.attr("data-lazy-src")?.ifBlank { null }
+        val poster = img?.posterAttr()
 
         val rawTitle = a.attr("title").ifBlank { null }
             ?: element.selectFirst(".tt, .title, h2, h3, h4")?.text()?.ifBlank { null }
@@ -171,9 +224,19 @@ class LayarAsia : MainAPI() {
     override suspend fun load(url: String): LoadResponse {
         var doc = fetchDoc(url)
 
-        // If the URL is an episode URL, look for the parent series link
-        if (!url.contains("/series/")) {
-            val seriesUrl = doc.select("a[href*='/series/']").firstOrNull { a ->
+        // Dokumen hanya diganti ke halaman series bila URL ini memang
+        // pola episode dan tautan series-nya berasal dari blok episode
+        // atau breadcrumb judul ini. Tautan series sembarang (mis. dari
+        // rekomendasi) bisa menukar detail ke judul lain.
+        val isEpisodeUrl = Regex("""(?i)-episode-\d+|/episode[-/]\d+""")
+            .containsMatchIn(url)
+        if (isEpisodeUrl && !url.contains("/series/")) {
+            val seriesUrl = doc.select(
+                ".ts-breadcrumb a[href*='/series/'], .breadcrumb a[href*='/series/'], " +
+                    "nav[aria-label='breadcrumb'] a[href*='/series/'], " +
+                    ".eplister a[href*='/series/'], .episodelst a[href*='/series/'], " +
+                    ".singlepisode a[href*='/series/'], .epx a[href*='/series/']"
+            ).firstOrNull { a ->
                 val h = a.attr("href")
                 !h.contains("?type=") && !h.contains("?genre") && !h.contains("?country") && !h.contains("?status")
             }?.attr("href")
@@ -195,7 +258,7 @@ class LayarAsia : MainAPI() {
             ?: name
         val title = cleanTitle(rawTitle)
 
-        val poster = doc.selectFirst(".thumb img, .poster img")?.attr("src")?.ifBlank { null }
+        val poster = doc.selectFirst(".thumb img, .poster img")?.posterAttr()
             ?: doc.selectFirst("meta[property='og:image']")?.attr("content")?.ifBlank { null }
 
         val plot = doc.selectFirst(".entry-content, .desc, [itemprop='description'], .sinopsis")?.text()?.trim()
@@ -235,14 +298,31 @@ class LayarAsia : MainAPI() {
                     ?: Regex("""-episode-(\d+)""", RegexOption.IGNORE_CASE).find(epHref)
                     ?: Regex("""/(\d+)/?$""").find(epHref)
                 val epNum = epNumMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+                // Musim dari judul episode atau URL-nya, bukan selalu 1.
+                val seasonNum = Regex("""Season\s*(\d+)""", RegexOption.IGNORE_CASE)
+                    .find(epTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: Regex("""\bS(\d{1,2})\s*E\d{1,3}\b""", RegexOption.IGNORE_CASE)
+                        .find(epTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: Regex("""-season-(\d+)-episode""", RegexOption.IGNORE_CASE)
+                        .find(epHref)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: Regex("""season-(\d+)""", RegexOption.IGNORE_CASE)
+                        .find(epHref)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: 1
 
                 val nameText = if (epNum != null) "Episode $epNum" else epTitle.ifBlank { "Episode" }
 
                 newEpisode(epUrl) {
                     this.name = nameText
+                    this.season = seasonNum
                     this.episode = epNum
                 }
-            }.reversed()
+            }.distinctBy { (it.season ?: 1) to (it.episode ?: -1) }
+                .sortedWith(
+                    compareBy(
+                        { it.season ?: 1 },
+                        { it.episode ?: Int.MAX_VALUE }
+                    )
+                )
 
             val finalEpisodes = if (episodes.isEmpty()) {
                 listOf(

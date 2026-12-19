@@ -1,7 +1,6 @@
 package com.indo
 
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.ExtractorLink
@@ -13,6 +12,9 @@ import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.nicehttp.JsonAsString
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
@@ -35,12 +37,91 @@ class Rebahin : MainAPI() {
 
     private val cfKiller = CloudflareKiller()
 
+    // CloudflareKiller tidak aman untuk permintaan paralel ke host yang
+    // sama (13 baris beranda dimuat bersamaan), jadi jalur killer
+    // selalu diserialkan. Jalur biasa dicoba dulu: bila tidak ada
+    // challenge, WebView tidak perlu dibuka sama sekali.
+    private val cfMutex = Mutex()
+
+    private fun isChallenge(html: String): Boolean {
+        val lower = html.lowercase()
+        return lower.contains("just a moment") ||
+            lower.contains("challenges.cloudflare.com") ||
+            lower.contains("cf-chl") ||
+            lower.contains("attention required")
+    }
+
+    private fun hostOf(url: String): String =
+        Regex("""https?://([^/]+)""").find(url)?.groupValues?.getOrNull(1)
+            ?.lowercase().orEmpty()
+
+    // Cookie clearance hanya relevan untuk host yang sama; host lain
+    // (domain embed) selalu jalur biasa langsung.
+    private fun hasClearanceFor(url: String): Boolean {
+        val host = hostOf(url)
+        if (host.isBlank()) return false
+        return cfKiller.savedCookies[host]?.isNotEmpty() == true
+    }
+
+    private suspend fun fetchText(
+        url: String,
+        reqHeaders: Map<String, String> = headers,
+        postData: Map<String, String>? = null
+    ): String {
+        suspend fun plain(): String = if (postData == null) {
+            app.get(url, headers = reqHeaders, timeout = 20L).text
+        } else {
+            app.post(url, headers = reqHeaders, data = postData, timeout = 20L).text
+        }
+        suspend fun killer(): String = cfMutex.withLock {
+            // Cek ulang clearance di dalam mutex: coroutine lain mungkin
+            // baru saja menyelesaikan challenge selagi menunggu giliran,
+            // dan permintaan ini tetap lewat killer agar cookie ikut.
+            hasClearanceFor(url)
+            // Cookie clearance terikat UA WebView; UA desktop kustom
+            // di jalur killer membuat clearance tidak diakui.
+            val killerHeaders = reqHeaders.filterKeys {
+                !it.equals("User-Agent", ignoreCase = true)
+            }
+            if (postData == null) {
+                app.get(url, headers = killerHeaders, interceptor = cfKiller, timeout = 30L).text
+            } else {
+                app.post(
+                    url, headers = killerHeaders, data = postData,
+                    interceptor = cfKiller, timeout = 30L
+                ).text
+            }
+        }
+        if (hostOf(url) != hostOf(mainUrl)) return plain()
+        if (hasClearanceFor(url)) {
+            val solved = killer()
+            if (!isChallenge(solved)) return solved
+            // Sudah challenge walau lewat killer: jangan ulangi killer
+            // lagi (timeout menumpuk), laporkan apa adanya.
+            throw ErrorLoadingException("Rebahin masih tertahan verifikasi Cloudflare. Coba lagi sebentar lagi.")
+        }
+        val plainText = try {
+            plain()
+        } catch (_: Exception) {
+            null
+        }
+        if (!plainText.isNullOrBlank() && !isChallenge(plainText)) return plainText
+        val solved = killer()
+        if (isChallenge(solved)) {
+            throw ErrorLoadingException("Rebahin masih tertahan verifikasi Cloudflare. Coba lagi sebentar lagi.")
+        }
+        return solved
+    }
+
+    private suspend fun fetchDoc(url: String): Document =
+        Jsoup.parse(fetchText(url), url)
+
     override val mainPage = mainPageOf(
         "" to "Upload Terbaru",
         "category/movie/" to "Film",
         "category/serial-tv/" to "Serial TV",
         "category/box-office/" to "Box Office",
-        "category/indonesia/" to "Film Indonesia",
+        "country/indonesia/" to "Film Indonesia",
         "country/korea/" to "Drama Korea",
         "category/anime/" to "Anime",
         "category/donghua/" to "Donghua",
@@ -59,15 +140,48 @@ class Rebahin : MainAPI() {
     private val cardSelector = "article.item-infinite, article.item"
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val doc = app.get(pageUrl(request.data, page), headers = headers, interceptor = cfKiller).document
+        val doc = fetchDoc(pageUrl(request.data, page))
         val items = doc.select(cardSelector).mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
         return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         val q = java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        val doc = app.get("$mainUrl/?s=$q", headers = headers, interceptor = cfKiller).document
-        return doc.select(cardSelector).mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
+        val doc = fetchDoc("$mainUrl/?s=$q")
+        val results = doc.select(cardSelector).mapNotNull { toSearchResponse(it) }
+            .distinctBy { it.url }
+        // Kartu episode (/eps/) dari series yang sama tampil berulang;
+        // dedupe berdasarkan judul bersih tanpa penanda episode/musim.
+        // Kartu series (/tv/) lebih diutamakan daripada kartu episode.
+        fun dedupeKey(item: SearchResponse): String {
+            val base = item.name
+                .replace(
+                    Regex("""\b(?:episode|eps?|season)\s*\d+.*$""", RegexOption.IGNORE_CASE),
+                    ""
+                )
+                .lowercase()
+                .replace(Regex("""[^a-z0-9]+"""), " ")
+                .trim()
+            return if (item.url.contains("/eps/") || item.url.contains("/tv/")) {
+                "series|$base"
+            } else {
+                "url|${item.url}"
+            }
+        }
+        val bestByKey = mutableMapOf<String, Int>()
+        results.forEachIndexed { index, item ->
+            val key = dedupeKey(item)
+            val current = bestByKey[key]
+            if (current == null) {
+                bestByKey[key] = index
+            } else if (results[current].url.contains("/eps/") &&
+                !item.url.contains("/eps/")
+            ) {
+                bestByKey[key] = index
+            }
+        }
+        val kept = bestByKey.values.toSet()
+        return results.filterIndexed { index, _ -> index in kept }
     }
 
     private fun cleanPoster(url: String?): String? {
@@ -79,7 +193,10 @@ class Rebahin : MainAPI() {
         return raw
             .replace(Regex("""^(?:Permalink (?:ke|to):|Nonton(?: Film)?)\s*""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s*Sub(?:title)?\s*Indo(?:nesia)?.*$""", RegexOption.IGNORE_CASE), "")
-            .trim()
+            .replace(Regex("""\s*[-–]?\s*Season\s*\d+\b.*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*\((?:19|20)\d{2}\)\s*"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim(' ', '-', '–')
     }
 
     private fun Element.imageUrl(): String? {
@@ -100,7 +217,8 @@ class Rebahin : MainAPI() {
 
         val poster = element.selectFirst(".content-thumbnail img, img")?.imageUrl()
         val score = element.selectFirst(".gmr-rating-item")?.text()?.trim()?.toDoubleOrNull()
-        val year = Regex("""\((\d{4})\)""").find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        // Tahun dari judul mentah: judul bersih sudah membuang (yyyy).
+        val year = Regex("""\((\d{4})\)""").find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
         val quality = element.selectFirst(".gmr-quality-item a, .gmr-quality-item")?.text()?.trim()
         val isSeries = href.contains("/tv/") || href.contains("/eps/") ||
             element.selectFirst(".gmr-numbeps") != null
@@ -122,16 +240,14 @@ class Rebahin : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse {
-        var doc = app.get(url, headers = headers, interceptor = cfKiller).document
+        var doc = fetchDoc(url)
 
         // Halaman episode menaut balik ke halaman series-nya; muat series agar semua episode tampil.
         if (url.contains("/eps/")) {
             doc.selectFirst(".gmr-listseries a[href*='/tv/']")?.attr("href")
                 ?.let { fixUrlNull(it) }
                 ?.let { seriesUrl ->
-                    runCatching {
-                        app.get(seriesUrl, headers = headers, interceptor = cfKiller).document
-                    }.getOrNull()
+                    runCatching { fetchDoc(seriesUrl) }.getOrNull()
                 }
                 ?.let { doc = it }
         }
@@ -140,9 +256,31 @@ class Rebahin : MainAPI() {
         val title = cleanTitle(rawTitle)
         val poster = doc.selectFirst("figure.pull-left img, .gmr-movie-data img")?.imageUrl()
             ?: cleanPoster(doc.selectFirst("meta[property='og:image']")?.attr("content"))
-        val plot = doc.select(".entry-content[itemprop=description] p, .entry-content p")
-            .map { it.text().trim() }
-            .firstOrNull { it.isNotBlank() && !it.startsWith("Download", ignoreCase = true) }
+        // Sinopsis hanya dari blok sinopsis artikel judul ini, bukan
+        // dari blok rekomendasi/terkait yang memuat judul lain.
+        val synopsisBlock = doc.selectFirst(
+            "article .entry-content[itemprop=description], " +
+                ".gmr-single-content .entry-content, main .entry-content, " +
+                ".entry-content[itemprop=description]"
+        ) ?: doc.select(".entry-content").firstOrNull { block ->
+            block.parents().none {
+                it.className().contains("related", true) ||
+                    it.className().contains("recommend", true)
+            }
+        }
+        val plot = synopsisBlock?.select("p")
+            ?.filter { p ->
+                p.parents().none {
+                    it.className().contains("related", true) ||
+                        it.className().contains("recommend", true)
+                }
+            }
+            ?.map { it.text().trim() }
+            ?.firstOrNull {
+                it.length >= 30 &&
+                    !it.startsWith("Download", ignoreCase = true) &&
+                    !it.contains("Rekomendasi", ignoreCase = true)
+            }
             ?.replace(Regex("""\s*Oleh:\s*\S+\s*$"""), "")?.trim()
             ?: doc.selectFirst("meta[property='og:description']")?.attr("content")?.trim()
         val score = doc.selectFirst("[itemprop='ratingValue']")?.text()?.trim()?.toDoubleOrNull()
@@ -155,13 +293,30 @@ class Rebahin : MainAPI() {
 
         val year = metaLine("Tahun")?.let { Regex("""(\d{4})""").find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
             ?: Regex("""\((\d{4})\)""").find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        // "Serial TV" adalah kategori, bukan genre.
+        fun cleanTags(raw: List<String>): List<String> = raw
+            .filter { it.isNotBlank() }
+            .filterNot { Regex("""(?i)^serial\s*tv$""").matches(it) }
+            .distinct()
         val tags = metaLine("Genre")?.split(",")?.map { it.trim() }
-            ?.filter { it.isNotBlank() }
-            ?.distinct()
-            ?: doc.select(".gmr-moviedata a[href*='/category/']")
-                .map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
-        val actors = metaLine("Pemain")?.split(",")?.map { it.trim() }
+            ?.let { cleanTags(it) }?.takeIf { it.isNotEmpty() }
+            ?: cleanTags(
+                doc.select(".gmr-moviedata a[href*='/category/']")
+                    .map { it.text().trim() }
+            )
+        val castNames = metaLine("Pemain")?.split(",")?.map { it.trim() }
             ?.filter { it.isNotBlank() }?.distinct() ?: emptyList()
+        // Muvipro menulis sutradara sebagai "Direksi:".
+        val directorNames = (metaLine("Direksi") ?: metaLine("Sutradara")
+            ?: metaLine("Director"))
+            ?.split(",")?.map { it.trim() }
+            ?.filter { it.isNotBlank() }?.distinct() ?: emptyList()
+        val actorsData = (
+            directorNames.map {
+                ActorData(actor = Actor(it, null), roleString = "Sutradara")
+            } + castNames.filterNot { it in directorNames }
+                .map { ActorData(actor = Actor(it, null)) }
+            ).distinctBy { it.actor.name }.take(25)
         val duration = parseDuration(metaLine("Durasi"))
         val trailer = doc.select("a.gmr-trailer-popup[href], a[href*='youtube.com/watch'], a[href*='youtu.be/']")
             .firstNotNullOfOrNull { el ->
@@ -207,7 +362,7 @@ class Rebahin : MainAPI() {
                 this.tags = tags
                 this.duration = duration
                 this.recommendations = recommendations
-                addActors(actors)
+                if (actorsData.isNotEmpty()) this.actors = actorsData
                 addTrailer(trailer)
                 score?.let { this.score = Score.from10(it) }
             }
@@ -219,7 +374,7 @@ class Rebahin : MainAPI() {
                 this.tags = tags
                 this.duration = duration
                 this.recommendations = recommendations
-                addActors(actors)
+                if (actorsData.isNotEmpty()) this.actors = actorsData
                 addTrailer(trailer)
                 score?.let { this.score = Score.from10(it) }
             }
@@ -242,7 +397,7 @@ class Rebahin : MainAPI() {
     // Server putar dimuat via AJAX Muvipro: POST admin-ajax.php
     // action=muvipro_player_content&tab=pN&post_id=<id> -> HTML iframe embed.
     private suspend fun fetchEmbeds(data: String): List<String> {
-        val doc = app.get(data, headers = headers, interceptor = cfKiller).document
+        val doc = fetchDoc(data)
         val embeds = linkedSetOf<String>()
         doc.select("#muvipro_player_content_id iframe, .gmr-embed-responsive iframe")
             .mapNotNull { fixUrlNull(it.attr("src").ifBlank { it.attr("data-src") }) }
@@ -260,23 +415,24 @@ class Rebahin : MainAPI() {
         if (postId != null) {
             for (tab in tabs) {
                 runCatching {
-                    val html = app.post(
+                    val html = fetchText(
                         "$mainUrl/wp-admin/admin-ajax.php",
-                        headers = headers + mapOf(
+                        reqHeaders = headers + mapOf(
                             "Content-Type" to "application/x-www-form-urlencoded",
                             "X-Requested-With" to "XMLHttpRequest",
                             "Referer" to data
                         ),
-                        data = mapOf(
+                        postData = mapOf(
                             "action" to "muvipro_player_content",
                             "tab" to tab,
                             "post_id" to postId
-                        ),
-                        interceptor = cfKiller
-                    ).text
-                    Regex("""<iframe[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                        )
+                    )
+                    // src iframe kadang tanpa kutip; kutip tidak boleh
+                    // wajib atau server abyss/dropload hilang.
+                    Regex("""<iframe[^>]+src=["']?([^"'\s>]+)""", RegexOption.IGNORE_CASE)
                         .findAll(html)
-                        .map { it.groupValues[1] }
+                        .map { it.groupValues[1].replace("&amp;", "&") }
                         .filter { it.startsWith("http") && !it.contains("youtube.com") }
                         .forEach { embeds.add(it) }
                 }
@@ -511,10 +667,19 @@ class Rebahin : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val embeds = fetchEmbeds(data)
+        // Gagal mengambil embed dilaporkan jujur sebagai false,
+        // bukan diam-diam tanpa hasil atau melempar error.
+        val embeds = runCatching { fetchEmbeds(data) }.getOrNull()
+            ?: return false
+        if (embeds.isEmpty()) return false
+        // Server abyss/hydrax paling bisa diandalkan: coba duluan.
+        val ordered = embeds.sortedByDescending {
+            it.contains("abyssplayer") || it.contains("hydrax") ||
+                it.contains("abysscdn") || it.contains("playhydrax")
+        }
         var found = false
         val counting: (ExtractorLink) -> Unit = { found = true; callback(it) }
-        for (embed in embeds) {
+        for (embed in ordered) {
             runCatching {
                 when {
                     embed.contains("abyssplayer") || embed.contains("hydrax") || embed.contains("abysscdn") ->

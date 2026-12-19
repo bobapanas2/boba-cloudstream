@@ -150,10 +150,23 @@ class PusatFilm : MainAPI() {
 
         val pageHtml = doc.html()
 
-        // Poster dari posterPath TMDB ukuran w500; og:image adalah
-        // backdrop, bukan poster.
-        val posterPath = Regex(""""posterPath"\s*:\s*"([^"\\]+)"""").find(pageHtml)?.groupValues?.getOrNull(1)
-        val poster = posterPath?.let { "https://image.tmdb.org/t/p/w500$it" }
+        // Poster dari JSON halaman (posterUrl/posterPath TMDB);
+        // og:image adalah backdrop, bukan poster. JSON di halaman
+        // bentuknya ter-escape (\"posterPath\":\"\/abc.jpg\"), jadi
+        // unescape dulu sebelum regex, dan regexnya dibuat longgar.
+        val unescapedHtml = pageHtml
+            .replace("\\\"", "\"")
+            .replace("\\/", "/")
+        val posterUrlJson = Regex(""""posterUrl"\s*:\s*"(https?://[^"]+)"""")
+            .find(unescapedHtml)?.groupValues?.getOrNull(1)
+            ?.replace(
+                Regex("""(image\.tmdb\.org/t/p/)(?:original|w\d+)/"""),
+                "$1w780/"
+            )
+        val posterPath = Regex(""""posterPath"\s*:\s*"/?([^"\\]+)"""")
+            .find(unescapedHtml)?.groupValues?.getOrNull(1)
+        val poster = posterUrlJson
+            ?: posterPath?.let { "https://image.tmdb.org/t/p/w780/$it" }
             ?: doc.selectFirst("img[src*='tmdb.org']")?.attr("src")?.ifBlank { null }
                 ?.replace(Regex("""(image\.tmdb\.org/t/p/)(?:original|w1280|w780)/"""), "$1w500/")
             ?: doc.selectFirst("img.poster")?.attr("src")?.ifBlank { null }
@@ -195,21 +208,51 @@ class PusatFilm : MainAPI() {
                 ?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..1000 }
             ?: parseDuration(doc.select(".text-sm, .meta").text())
 
-        // Pemeran dan sutradara dari tautan /person/.
-        val personLinks = doc.select("a[href*='/person/']")
-        val actors = personLinks.mapNotNull { a ->
-            val personName = a.text().trim().ifBlank {
-                a.selectFirst("img[alt]")?.attr("alt")?.trim().orEmpty()
+        // Pemeran dan sutradara dari tautan /person/, dibatasi blok
+        // pemeran/sutradara saja. Seluruh halaman memuat tautan orang
+        // dari rekomendasi dan seksi lain (bisa 99 orang), dan teks
+        // tautannya menempelkan nama dengan peran tanpa pemisah.
+        val scopedPersonLinks = doc.select(
+            "[class*='cast'] a[href*='/person/'], [id*='cast'] a[href*='/person/'], " +
+                "[class*='director'] a[href*='/person/'], [class*='crew'] a[href*='/person/']"
+        )
+        val personLinks = if (scopedPersonLinks.isNotEmpty()) {
+            scopedPersonLinks
+        } else {
+            doc.select("a[href*='/person/']")
+        }
+        fun cleanPersonName(a: Element): String? {
+            // Alt foto dan elemen judul di dalam kartu biasanya nama
+            // bersih; teks tautan utuh menempelkan nama + peran.
+            val raw = a.selectFirst("img[alt]")?.attr("alt")?.trim()?.ifBlank { null }
+                ?: a.selectFirst("h3, h4, p, span")?.text()?.trim()?.ifBlank { null }
+                ?: a.text().trim()
+            val name = raw
+                .split(Regex("""\s+(?:sebagai|as)\s+""", RegexOption.IGNORE_CASE))
+                .firstOrNull().orEmpty()
+                .substringBefore("•").substringBefore("|")
+                .replace(Regex("""(?i)\b(sutradara|director|pemeran|cast|aktor)\b"""), "")
+                .replace(Regex("""\s+"""), " ")
+                .trim(' ', '-', ':', ',')
+            return name.takeIf {
+                it.length in 2..50 && it.any { ch -> ch.isLetter() }
             }
-            if (personName.isBlank()) return@mapNotNull null
+        }
+        val people = personLinks.mapNotNull { a ->
+            val personName = cleanPersonName(a) ?: return@mapNotNull null
+            // Konteks label hanya dari induk dekat yang pendek; teks
+            // seksi utuh selalu memuat kata pemeran dan sutradara.
             val context = a.parent()?.text().orEmpty()
+                .takeIf { it.length <= 120 }.orEmpty()
             val isDirector = Regex("""(?i)sutradara|director""").containsMatchIn(context) &&
                 !Regex("""(?i)pemeran|cast|aktor""").containsMatchIn(context)
             ActorData(
                 actor = Actor(personName, null),
                 roleString = if (isDirector) "Sutradara" else null
             )
-        }.distinctBy { it.actor.name }
+        }.distinctBy { it.actor.name.lowercase() }
+        val actors = (people.filter { it.roleString == "Sutradara" } +
+            people.filter { it.roleString != "Sutradara" }).take(25)
 
         val trailer = doc.selectFirst("a[href*='youtube.com/watch']")?.attr("href")?.ifBlank { null }
             ?: doc.selectFirst("iframe[src*='youtube.com/embed/'], iframe[src*='youtube-nocookie.com/embed/']")
@@ -218,7 +261,10 @@ class PusatFilm : MainAPI() {
                         ?.let { "https://www.youtube.com/watch?v=$it" }
                 }
             ?: Regex("""https?://(?:www\.)?youtube\.com/watch\?v=[A-Za-z0-9_-]+""")
-                .find(pageHtml.replace("\\/", "/"))?.value
+                .find(unescapedHtml)?.value
+            ?: Regex("""youtube(?:-nocookie)?\.com/embed/([A-Za-z0-9_-]{6,})""")
+                .find(unescapedHtml)?.groupValues?.getOrNull(1)
+                ?.let { "https://www.youtube.com/watch?v=$it" }
 
         val isSeries = url.contains("/series/")
 
@@ -412,22 +458,34 @@ class PusatFilm : MainAPI() {
         val refererUrl = data.substringBefore("#")
 
         // foundAny hanya true bila callback benar-benar terpanggil.
+        // servers menghitung server yang benar-benar menghasilkan link;
+        // berhenti setelah provider pertama sukses, maks 2 server,
+        // supaya tidak boros mengekstrak semua jalur.
         var foundAny = false
+        var servers = 0
         val counting: (ExtractorLink) -> Unit = { link ->
             foundAny = true
             callback(link)
         }
+        val triedShares = mutableSetOf<String>()
+        val triedEmbeds = mutableSetOf<String>()
         if (!directShare.isNullOrBlank()) {
-            extractKotakAjaib(directShare, refererUrl, subtitleCallback, counting)
+            triedShares.add(directShare)
+            if (extractKotakAjaib(directShare, refererUrl, subtitleCallback, counting)) {
+                servers++
+            }
             if (foundAny) return true
         } else if (!embedFromData.isNullOrBlank() &&
             !embedFromData.contains("youtube.com") && !embedFromData.contains("youtu.be")
         ) {
+            triedEmbeds.add(embedFromData)
+            val before = foundAny
             if (isAbyssUrl(embedFromData)) {
                 extractAbyss(embedFromData, refererUrl, subtitleCallback, counting)
             } else {
                 loadExtractor(embedFromData, refererUrl, subtitleCallback, counting)
             }
+            if (!before && foundAny) servers++
             if (foundAny) return true
         }
 
@@ -440,7 +498,7 @@ class PusatFilm : MainAPI() {
 
         val activeShare = Regex("""["']embedUrl["']:\s*["']https?://kotakajaib\.me/(?:embed|file)/([a-zA-Z0-9_-]+)""").find(unescaped)?.groupValues?.getOrNull(1)
 
-        val shares = if (!activeShare.isNullOrBlank()) {
+        val shares = (if (!activeShare.isNullOrBlank()) {
             listOf(activeShare)
         } else {
             Regex("""kotakajaib\.me/(?:embed|file)/([a-zA-Z0-9_-]+)""").findAll(unescaped)
@@ -448,13 +506,19 @@ class PusatFilm : MainAPI() {
                 .distinct()
                 .take(2)
                 .toList()
-        }
+        }).filter { it !in triedShares }
 
         for (share in shares) {
-            extractKotakAjaib(share, refererUrl, subtitleCallback, counting)
+            if (foundAny || servers >= 2) break
+            triedShares.add(share)
+            if (extractKotakAjaib(share, refererUrl, subtitleCallback, counting)) {
+                servers++
+                // Provider pertama sudah menghasilkan link: berhenti.
+                break
+            }
         }
 
-        if (shares.isEmpty() && activeShare.isNullOrBlank()) {
+        if (!foundAny && shares.isEmpty() && activeShare.isNullOrBlank()) {
             val gateMatch = Regex(""""gate"\s*:\s*\{"titleId"\s*:\s*(\d+)\s*,\s*"episodeId"\s*:\s*(\d+)\}""").find(unescaped)
                 ?: Regex(""""titleId"\s*:\s*(\d+)\s*,\s*"episodeId"\s*:\s*(\d+)""").find(unescaped)
             if (gateMatch != null) {
@@ -483,8 +547,11 @@ class PusatFilm : MainAPI() {
                             Regex(""""embedUrl"\s*:\s*"([^"]+)"""").find(actionRes)?.groupValues?.getOrNull(1)
                         if (!actionEmbed.isNullOrBlank()) {
                             val actionShare = Regex("""kotakajaib\.me/(?:embed|file)/([a-zA-Z0-9_-]+)""").find(actionEmbed)?.groupValues?.getOrNull(1)
-                            if (!actionShare.isNullOrBlank()) {
-                                extractKotakAjaib(actionShare, refererUrl, subtitleCallback, counting)
+                            if (!actionShare.isNullOrBlank() && actionShare !in triedShares) {
+                                triedShares.add(actionShare)
+                                if (extractKotakAjaib(actionShare, refererUrl, subtitleCallback, counting)) {
+                                    servers++
+                                }
                             } else if (isAbyssUrl(actionEmbed)) {
                                 extractAbyss(actionEmbed, refererUrl, subtitleCallback, counting)
                             } else if (!actionEmbed.contains("youtube.com") &&
@@ -498,20 +565,31 @@ class PusatFilm : MainAPI() {
             }
         }
 
-        val otherEmbeds = Regex("""["']embedUrl["']:\s*["'](https?://[^"']+)["']""").findAll(unescaped)
-            .map { it.groupValues[1] }
-            .filter {
-                !it.contains("kotakajaib.me") &&
-                    !it.contains("youtube.com") && !it.contains("youtu.be")
-            }
-            .distinct()
-            .toList()
+        // Embed lain hanya bila jalur utama belum menghasilkan apa pun.
+        if (!foundAny && servers < 2) {
+            val otherEmbeds = Regex("""["']embedUrl["']:\s*["'](https?://[^"']+)["']""").findAll(unescaped)
+                .map { it.groupValues[1] }
+                .filter {
+                    !it.contains("kotakajaib.me") &&
+                        !it.contains("youtube.com") && !it.contains("youtu.be") &&
+                        it !in triedEmbeds
+                }
+                .distinct()
+                .toList()
 
-        for (otherEmbed in otherEmbeds) {
-            if (isAbyssUrl(otherEmbed)) {
-                extractAbyss(otherEmbed, refererUrl, subtitleCallback, counting)
-            } else {
-                loadExtractor(otherEmbed, refererUrl, subtitleCallback, counting)
+            for (otherEmbed in otherEmbeds) {
+                if (foundAny || servers >= 2) break
+                triedEmbeds.add(otherEmbed)
+                val before = foundAny
+                if (isAbyssUrl(otherEmbed)) {
+                    extractAbyss(otherEmbed, refererUrl, subtitleCallback, counting)
+                } else {
+                    loadExtractor(otherEmbed, refererUrl, subtitleCallback, counting)
+                }
+                if (!before && foundAny) {
+                    servers++
+                    break
+                }
             }
         }
 
@@ -523,7 +601,12 @@ class PusatFilm : MainAPI() {
         refererUrl: String,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
-    ) {
+    ): Boolean {
+        var yielded = false
+        val counting: (ExtractorLink) -> Unit = { link ->
+            yielded = true
+            callback(link)
+        }
         try {
             val embedUrl = "https://kotakajaib.me/embed/$share"
             val embedDoc = app.get(
@@ -534,8 +617,8 @@ class PusatFilm : MainAPI() {
                 )
             ).document
 
-            val kp = embedDoc.selectFirst("#kp") ?: return
-            val token = kp.attr("data-token").ifBlank { null } ?: return
+            val kp = embedDoc.selectFirst("#kp") ?: return false
+            val token = kp.attr("data-token").ifBlank { null } ?: return false
             val rawProviders = kp.select("button[data-p]").map { it.attr("data-p") }.filter { it.isNotBlank() }
                 .distinct()
                 .ifEmpty { listOf("hydrax", "gdriveplayer") }
@@ -568,15 +651,19 @@ class PusatFilm : MainAPI() {
                     }
 
                     if (isAbyssUrl(targetUrl)) {
-                        extractAbyss(targetUrl, embedUrl, subtitleCallback, callback)
+                        extractAbyss(targetUrl, embedUrl, subtitleCallback, counting)
                     } else {
-                        loadExtractor(targetUrl, embedUrl, subtitleCallback, callback)
+                        loadExtractor(targetUrl, embedUrl, subtitleCallback, counting)
                     }
+                    // Provider pertama yang menghasilkan link cukup;
+                    // provider berikutnya tidak perlu diekstrak.
+                    if (yielded) break
                 } catch (_: Exception) {
                 }
             }
         } catch (_: Exception) {
         }
+        return yielded
     }
 
     private suspend fun extractAbyss(
