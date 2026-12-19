@@ -68,8 +68,21 @@ class JuraganFilm : MainAPI() {
 
     override suspend fun search(query: String): List<SearchResponse> {
         val q = URLEncoder.encode(query.trim(), "UTF-8")
-        val doc = app.get("$mainUrl/?s=$q", headers = headers, interceptor = cfKiller).document
-        return doc.select(cardSelector).mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
+        // Ambil sampai 3 halaman hasil (bentuk /page/N/?s= terbukti di situs);
+        // berhenti bila halaman kosong atau tidak menambah hasil baru.
+        val results = mutableListOf<SearchResponse>()
+        val seen = mutableSetOf<String>()
+        for (page in 1..3) {
+            val url = if (page <= 1) "$mainUrl/?s=$q" else "$mainUrl/page/$page/?s=$q"
+            val doc = runCatching {
+                app.get(url, headers = headers, interceptor = cfKiller).document
+            }.getOrNull() ?: break
+            val items = doc.select(cardSelector).mapNotNull { toSearchResponse(it) }
+                .filter { seen.add(it.url) }
+            if (items.isEmpty()) break
+            results.addAll(items)
+        }
+        return results
     }
 
     private fun cleanPoster(url: String?): String? {
@@ -88,6 +101,8 @@ class JuraganFilm : MainAPI() {
             Regex("""\s+(?:19|20)\d{2}\s+(?:Film Seri\b.*|Drama\b.*|Serial\b.*)$""", RegexOption.IGNORE_CASE), ""
         ).trim()
         title = title.replace(Regex("""\s+(?:19|20)\d{2}$"""), "").trim()
+        title = title.replace(Regex("""\s*\((?:19|20)\d{2}\)\s*"""), " ")
+            .replace(Regex("""\s{2,}"""), " ").trim()
         return title
     }
 
@@ -113,7 +128,22 @@ class JuraganFilm : MainAPI() {
         val poster = element.selectFirst(".content-thumbnail img, img")?.imageUrl()
         val score = element.selectFirst(".gmr-rating-item")?.text()?.trim()?.toDoubleOrNull()
         val year = yearOf(rawTitle)
-        val quality = element.selectFirst(".gmr-quality-item a, .gmr-quality-item")?.text()?.trim()
+        val qualityEl = element.selectFirst(".gmr-quality-item a, .gmr-quality-item")
+        val qualityRaw = listOfNotNull(
+            qualityEl?.text()?.trim(),
+            qualityEl?.attr("href")?.substringAfter("/kualitas/")?.trim('/')
+        ).joinToString(" ")
+        val quality = when {
+            qualityRaw.contains("2160") || qualityRaw.contains("4k", true) -> "2160p"
+            qualityRaw.contains("1440") -> "1440p"
+            qualityRaw.contains("1080") -> "1080p"
+            qualityRaw.contains("720") -> "720p"
+            qualityRaw.contains("480") -> "480p"
+            qualityRaw.contains("360") -> "360p"
+            qualityRaw.contains("bluray", true) || qualityRaw.contains("webdl", true) ||
+                qualityRaw.contains("webrip", true) || qualityRaw.contains("hd", true) -> "HD"
+            else -> qualityEl?.text()?.trim()
+        }
         val isSeries = href.contains("/film-seri/") ||
             element.selectFirst(".gmr-posttype-item")?.text()?.contains("Serial", true) == true ||
             element.selectFirst(".gmr-episode-item") != null
@@ -145,11 +175,30 @@ class JuraganFilm : MainAPI() {
         val title = cleanTitle(rawTitle)
         val poster = cleanPoster(doc.selectFirst("meta[property='og:image']")?.attr("content"))
             ?: doc.selectFirst(".gmr-movie-data img, figure.pull-left img")?.imageUrl()
-        val plot = doc.selectFirst(".entry-content-single, .entry-content[itemprop=description]")
-            ?.text()?.trim()?.ifBlank { null }
-            ?: doc.selectFirst("meta[property='og:description']")?.attr("content")?.trim()
+        // Sinopsis hanya dari paragraf .gmr-movie-data yang bukan boilerplate
+        // SEO/pemutar ("MEMUAT PEMUTAR", "Sebelum nonton ...", og:description
+        // berisi kalimat SEO). Bila tidak ada yang bersih, kosongkan agar
+        // TMDB yang mengisi.
+        val plot = doc.select(".gmr-movie-data p, .entry-content-single p, .entry-content[itemprop=description] p")
+            .map { it.text().trim() }
+            .filter { it.length >= 40 }
+            .firstOrNull { text ->
+                val lower = text.lowercase()
+                !lower.contains("memuat pemutar") &&
+                    !lower.contains("sebelum nonton") &&
+                    !lower.contains("ada baiknya pengunjung") &&
+                    !lower.contains("watch streaming") &&
+                    !lower.contains("sub indo") &&
+                    !lower.contains("juraganfilm") &&
+                    !lower.contains("layarkaca") &&
+                    !lower.contains("download film") &&
+                    !lower.contains("hanya ada di")
+            }
         val score = doc.selectFirst("[itemprop='ratingValue']")?.text()?.trim()?.toDoubleOrNull()
-        val year = doc.selectFirst("a[href*='/tahun/']")?.text()?.trim()?.toIntOrNull()
+        // Tahun hanya dari meta detail; selector global kena menu tahun
+        // (2017 dst) di header/sidebar.
+        val year = doc.selectFirst(".gmr-movie-innermeta a[href*='/tahun/']")
+            ?.text()?.trim()?.toIntOrNull()
             ?: yearOf(rawTitle)
         val duration = parseDuration(doc.selectFirst(".gmr-movie-runtime")?.text())
         val tags = doc.select(".gmr-movie-innermeta a[href*='/kategori-film/']")
@@ -162,15 +211,45 @@ class JuraganFilm : MainAPI() {
                 Regex("""(?:youtube\.com/(?:watch\?v=|embed/|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])""")
                     .find(href)?.groupValues?.getOrNull(1)
             }?.let { "https://www.youtube.com/watch?v=$it" }
-        val recommendations = doc.select(cardSelector)
+        var recommendations = doc.select(
+            "article.item, .gmr-grid .item, .gmr-module-posts .item, " +
+                ".related-posts article, .gmr-related article, .gmr-related-posts article"
+        )
             .mapNotNull { toSearchResponse(it) }
             .distinctBy { it.url }
             .filterNot { it.url.trimEnd('/') == baseUrl.trimEnd('/') }
+        if (recommendations.isEmpty()) {
+            // Halaman detail situs tidak memuat blok terkait; ambil kartu
+            // kategori pertama judul ini sebagai rekomendasi sejenis.
+            val categoryUrl = doc.select(".gmr-movie-innermeta a[href*='/kategori-film/']")
+                .mapNotNull { fixUrlNull(it.attr("href")) }
+                .firstOrNull { !it.contains("/ongoing/") }
+            if (categoryUrl != null) {
+                recommendations = runCatching {
+                    app.get(categoryUrl, headers = headers, interceptor = cfKiller).document
+                        .select(cardSelector)
+                        .mapNotNull { toSearchResponse(it) }
+                        .distinctBy { it.url }
+                        .filterNot { it.url.trimEnd('/') == baseUrl.trimEnd('/') }
+                        .take(12)
+                }.getOrDefault(emptyList())
+            }
+        }
 
         // Tombol episode: .jf-eps-wrap berisi nomor 1..N, episode N>1 di
         // halaman turunan baseUrl + "N/".
+        // Nomor episode dari teks tombol dan dari href turunan /N/ agar
+        // tidak ada episode yang hilang bila teks tombol berubah format.
+        // (Situs sendiri hanya mengunggah episode yang ada tombolnya;
+        // halaman turunan di luar itu mengarah ke beranda.)
         val episodeNumbers = doc.select(".jf-eps-wrap a, .jf-eps-wrap span.post-page-numbers")
-            .mapNotNull { it.text().trim().toIntOrNull() }
+            .flatMap { el ->
+                listOfNotNull(
+                    el.text().trim().toIntOrNull(),
+                    Regex("""/(\d+)/?$""").find(el.attr("href"))?.groupValues?.get(1)?.toIntOrNull()
+                )
+            }
+            .filter { it in 1..500 }
             .distinct().sorted()
         val isSeries = baseUrl.contains("/film-seri/") || episodeNumbers.size > 1
         val season = Regex("""Season\s*(\d+)""", RegexOption.IGNORE_CASE)
@@ -225,7 +304,25 @@ class JuraganFilm : MainAPI() {
         return total.takeIf { it > 0 }
     }
 
-    private fun qualityOf(text: String?): Int = when {
+    private fun qualityOf(text: String?): Int {
+        // Resolusi "720 x 360": yang menentukan kualitas adalah tingginya
+        // (360), bukan lebarnya.
+        val height = text?.let {
+            Regex("""(\d{3,4})\s*[x\u00d7]\s*(\d{3,4})""").find(it)
+                ?.groupValues?.get(2)?.toIntOrNull()
+        }
+        if (height != null) {
+            return when {
+                height >= 2160 -> Qualities.P2160.value
+                height >= 1440 -> Qualities.P1440.value
+                height >= 1080 -> Qualities.P1080.value
+                height >= 720 -> Qualities.P720.value
+                height >= 480 -> Qualities.P480.value
+                height >= 360 -> Qualities.P360.value
+                else -> Qualities.Unknown.value
+            }
+        }
+        return when {
         text == null -> Qualities.Unknown.value
         text.contains("2160") -> Qualities.P2160.value
         text.contains("1440") -> Qualities.P1440.value
@@ -234,6 +331,7 @@ class JuraganFilm : MainAPI() {
         text.contains("480") -> Qualities.P480.value
         text.contains("360") -> Qualities.P360.value
         else -> Qualities.Unknown.value
+        }
     }
 
     // --- Pemutar icefile.web.id -------------------------------------------
@@ -341,18 +439,30 @@ class JuraganFilm : MainAPI() {
             callback(link)
         }
 
-        val embedUrls = doc.select("iframe[src]")
-            .mapNotNull { fixUrlNull(it.attr("src")) }
+        val embedUrls = doc.select("iframe[src], iframe[data-src]")
+            .mapNotNull { fixUrlNull(it.attr("src").ifBlank { it.attr("data-src") }) }
             .filter { !it.contains("youtube.com") && !it.contains("youtu.be") }
             .distinct()
+        if (embedUrls.isEmpty()) {
+            println("JuraganFilm loadLinks: tidak ada iframe pemutar di $data")
+            return false
+        }
 
-        for (embedUrl in embedUrls) {
-            if (embedUrl.contains("icefile.web.id")) {
-                runCatching { loadIcefile(embedUrl, data, subtitleCallback, counting) }
-            } else {
-                runCatching { loadExtractor(embedUrl, data, subtitleCallback, counting) }
+        // Server icefile yang terbukti jalan diproses lebih dulu.
+        val ordered = embedUrls.sortedBy { if (it.contains("icefile.web.id")) 0 else 1 }
+        for (embedUrl in ordered) {
+            runCatching {
+                if (embedUrl.contains("icefile.web.id")) {
+                    loadIcefile(embedUrl, data, subtitleCallback, counting)
+                } else {
+                    loadExtractor(embedUrl, data, subtitleCallback, counting)
+                }
+            }.onFailure {
+                println("JuraganFilm loadLinks gagal untuk $embedUrl: ${it.message}")
             }
         }
+        // Gagal jujur: false bila tidak ada satu pun link yang terkirim,
+        // bukan diam-diam kembali ke detail seolah berhasil.
         return found
     }
 
@@ -390,16 +500,25 @@ class JuraganFilm : MainAPI() {
                 .put("path", path)
                 .put("framed", 1)
                 .toString()
+            // Permintaan token harus tampak seperti fetch same-origin dari
+            // halaman pemutar (Origin + Sec-Fetch-*); tanpa itu server
+            // menjawab 403 dan stream tanpa token ikut 403.
             val response = runCatching {
                 app.post(
                     origin + tokenPath,
                     headers = headers + mapOf(
                         "Referer" to embedUrl,
+                        "Origin" to origin,
                         "Content-Type" to "application/json",
-                        "X-Requested-With" to "fetch"
+                        "X-Requested-With" to "fetch",
+                        "Sec-Fetch-Site" to "same-origin",
+                        "Sec-Fetch-Mode" to "cors",
+                        "Sec-Fetch-Dest" to "empty"
                     ),
                     json = JsonAsString(body)
                 ).text
+            }.onFailure {
+                println("JuraganFilm token icefile gagal: ${it.message}")
             }.getOrNull()
             if (response != null) {
                 playToken = runCatching {
@@ -425,6 +544,13 @@ class JuraganFilm : MainAPI() {
             }
         }
 
+        if (challenge.isNotBlank() && playToken.isBlank()) {
+            // Stream tanpa token menjawab 403; jangan kirim link mati.
+            println("JuraganFilm token icefile kosong untuk $embedUrl")
+            return
+        }
+        val parsed = mutableListOf<Triple<Int, Boolean, ExtractorLink>>()
+        val seenStreams = mutableSetOf<String>()
         for (i in 0 until sources.length()) {
             val source = sources.optJSONObject(i) ?: continue
             val kind = source.optString("kind")
@@ -434,24 +560,36 @@ class JuraganFilm : MainAPI() {
             val label = source.optString("label").ifBlank { kind }
             val isHls = kind == "hls" || rawUrl.contains(".m3u8")
             var streamUrl = if (rawUrl.startsWith("http")) rawUrl else origin + rawUrl
+            if (!seenStreams.add(streamUrl.substringBefore("?"))) continue
             val params = mutableListOf<String>()
             if (!isHls && streamUrl.contains("/api/v1/media/")) params.add("inline=1")
             if (playToken.isNotBlank()) params.add("playToken=" + URLEncoder.encode(playToken, "UTF-8"))
             if (params.isNotEmpty()) {
                 streamUrl += (if (streamUrl.contains("?")) "&" else "?") + params.joinToString("&")
             }
-            callback(
-                newExtractorLink(
-                    name,
-                    "$name $label",
-                    streamUrl,
-                    type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                ) {
-                    this.quality = qualityOf(label + " " + source.optString("res"))
-                    this.referer = embedUrl
-                    this.headers = mapOf("Referer" to embedUrl)
-                }
+            val quality = qualityOf(label + " " + source.optString("res"))
+            parsed.add(
+                Triple(
+                    quality,
+                    kind == "original" || source.optBoolean("isOriginal"),
+                    newExtractorLink(
+                        name,
+                        "$name $label",
+                        streamUrl,
+                        type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                    ) {
+                        this.quality = quality
+                        this.referer = embedUrl
+                        this.headers = mapOf("Referer" to embedUrl)
+                    }
+                )
             )
         }
+        // Kualitas tertinggi dulu; sumber original didahulukan pada
+        // kualitas yang sama.
+        parsed.sortedWith(
+            compareByDescending<Triple<Int, Boolean, ExtractorLink>> { it.first }
+                .thenByDescending { it.second }
+        ).forEach { callback(it.third) }
     }
 }

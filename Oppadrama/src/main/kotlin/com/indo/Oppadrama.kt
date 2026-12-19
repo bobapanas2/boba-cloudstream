@@ -31,34 +31,63 @@ class Oppadrama : MainAPI() {
             "Referer" to "$mainUrl/"
         )
 
+    // Parameter kosong (status=&type=) dibuang: bentuk query itu membuat
+    // pagination situs rusak (halaman 2 sama dengan halaman 1).
     override val mainPage = mainPageOf(
         "$mainUrl/" to "Rilisan Terbaru",
-        "$mainUrl/series/?status=&type=&order=update" to "Update Terbaru",
-        "$mainUrl/series/?country%5B%5D=south-korea&status=&type=&order=update" to "Drama Korea",
-        "$mainUrl/series/?country%5B%5D=china&status=&type=&order=update" to "Drama China",
-        "$mainUrl/series/?status=&type=movie&order=update" to "Movie",
-        "$mainUrl/series/?status=completed&type=&order=popular" to "Tamat & Populer"
+        "$mainUrl/series/?order=update" to "Update Terbaru",
+        "$mainUrl/series/?country%5B%5D=south-korea&order=update" to "Drama Korea",
+        "$mainUrl/series/?country%5B%5D=china&order=update" to "Drama China",
+        "$mainUrl/series/?type=movie&order=update" to "Movie",
+        "$mainUrl/series/?status=completed&order=popular" to "Tamat & Populer"
     )
 
     private fun pageUrl(base: String, page: Int): String {
         if (page <= 1) return base
+        // Baris query dipaginasi dengan &page=N (terbukti di situs);
+        // bentuk /page/N/?query mengembalikan halaman 1 lagi.
         if (!base.contains("?")) return "${base.trimEnd('/')}/page/$page/"
-        val (path, query) = base.split("?", limit = 2)
-        return "${path.trimEnd('/')}/page/$page/?$query"
+        val clean = base.replace(Regex("""([?&])page=\d+&?"""), "$1").trimEnd('&', '?')
+        return clean + (if (clean.contains("?")) "&" else "?") + "page=$page"
     }
 
     private val cardSelector = ".listupd article.bs, article.bs, .listupd .bsx"
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val doc = app.get(pageUrl(request.data, page), headers = headers).document
-        val items = doc.select(cardSelector).mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
-        return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
+        // Baris Rilisan Terbaru hanya dari blok .latesthome; tanpa scope
+        // ini blok Rekomendasi di bawahnya ikut tercampur.
+        val cards = if (request.data.trimEnd('/') == mainUrl) {
+            doc.select(".latesthome article.bs, .releases.latesthome article.bs")
+                .ifEmpty { doc.select(cardSelector) }
+        } else {
+            doc.select(cardSelector)
+        }
+        val items = cards.mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
+        val hasNext = items.isNotEmpty() && (
+            doc.selectFirst(
+                ".hpage a[href*='page=${page + 1}'], .hpage a[href*='/page/${page + 1}/'], " +
+                    ".pagination a[href*='page=${page + 1}'], .pagination a.next"
+            ) != null || doc.selectFirst(".hpage, .pagination") == null
+            )
+        return newHomePageResponse(request.name, items, hasNext = hasNext)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         val q = java.net.URLEncoder.encode(query.trim(), "UTF-8")
         val doc = app.get("$mainUrl/?s=$q", headers = headers).document
-        return doc.select(cardSelector).mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
+        val words = query.lowercase().split(Regex("""[^a-z0-9]+"""))
+            .filter { it.length >= 2 }
+        // Situs mengembalikan rekomendasi tak relevan bila katalognya tidak
+        // punya judul yang dicari; saring kartu yang judulnya tidak
+        // mengandung satu pun kata query.
+        return doc.select(cardSelector).mapNotNull { toSearchResponse(it) }
+            .distinctBy { it.url }
+            .filter { result ->
+                words.isEmpty() || words.any { word ->
+                    result.name.lowercase().contains(word)
+                }
+            }
     }
 
     private fun cleanTitle(raw: String): String {
@@ -72,6 +101,8 @@ class Oppadrama : MainAPI() {
                     RegexOption.IGNORE_CASE
                 ), ""
             )
+            .replace(Regex("""\s*\((?:19|20)\d{2}\)\s*"""), " ")
+            .replace(Regex("""\s{2,}"""), " ")
             .trim()
     }
 
@@ -87,7 +118,14 @@ class Oppadrama : MainAPI() {
     }
 
     private fun Element.imageUrl(): String? {
-        val src = attr("data-src").ifBlank { attr("data-lazy-src") }.ifBlank { attr("src") }
+        val src = attr("data-src").ifBlank { attr("data-lazy-src") }
+            .ifBlank { attr("srcset").split(",").firstOrNull()?.trim()?.split(Regex("""\s+"""))?.firstOrNull().orEmpty() }
+            .ifBlank { attr("src") }
+        if (src.isBlank() || src.startsWith("data:")) return null
+        val lower = src.lowercase()
+        if (lower.contains("placeholder") || lower.contains("noimage") ||
+            lower.contains("no-image") || lower.contains("blank.")
+        ) return null
         // Jetpack Photon adds ?resize=56,80 thumbnails; drop the query for a full-size poster.
         return fixUrlNull(src)?.let { if (it.contains(".wp.com/")) it.substringBefore("?") else it }
     }
@@ -107,11 +145,25 @@ class Oppadrama : MainAPI() {
         val poster = element.selectFirst("img")?.imageUrl()
         val typeText = element.selectFirst(".typez, .type")?.text()?.trim().orEmpty()
         val isMovie = typeText.contains("movie", ignoreCase = true)
+        val year = Regex("""\(((?:19|20)\d{2})\)""").find(rawTitle)?.groupValues?.get(1)?.toIntOrNull()
+            ?: element.selectFirst(".year, .date")?.text()
+                ?.let { Regex("""\b((?:19|20)\d{2})\b""").find(it)?.groupValues?.get(1)?.toIntOrNull() }
+        val rating = element.selectFirst(".numscore, .rating, .score")?.text()
+            ?.let { Regex("""(\d+(?:\.\d+)?)""").find(it)?.value?.toDoubleOrNull() }
+            ?.takeIf { it > 0.0 }
 
         return if (isMovie) {
-            newMovieSearchResponse(title, href, TvType.Movie) { this.posterUrl = poster }
+            newMovieSearchResponse(title, href, TvType.Movie) {
+                this.posterUrl = poster
+                this.year = year
+                rating?.let { this.score = Score.from10(it) }
+            }
         } else {
-            newTvSeriesSearchResponse(title, href, TvType.AsianDrama) { this.posterUrl = poster }
+            newTvSeriesSearchResponse(title, href, TvType.AsianDrama) {
+                this.posterUrl = poster
+                this.year = year
+                rating?.let { this.score = Score.from10(it) }
+            }
         }
     }
 
@@ -138,7 +190,19 @@ class Oppadrama : MainAPI() {
         val plot = doc.selectFirst(".entry-content[itemprop=description], .synp .entry-content, .entry-content")?.text()?.trim()
             ?: doc.selectFirst("meta[property='og:description']")?.attr("content")?.trim()
         val info = doc.select(".spe span, .info-content .spe span").map { it.text() }
-        val year = info.firstNotNullOfOrNull { Regex("""\b(19\d{2}|20\d{2})\b""").find(it)?.value?.toIntOrNull() }
+        // Tahun rilis hanya dari span Dirilis/Released yang bukan tanggal
+        // posting (span posting memuat <time>); jangan pakai tahun posting.
+        val year = doc.select(".spe span, .info-content .spe span")
+            .filter { span ->
+                val label = span.text().trim()
+                (label.startsWith("Dirilis", true) || label.startsWith("Released", true) ||
+                    label.startsWith("Rilis", true)) &&
+                    span.selectFirst("time") == null
+            }
+            .firstNotNullOfOrNull { span ->
+                Regex("""\b((?:19|20)\d{2})\b""").find(span.text())?.groupValues?.get(1)?.toIntOrNull()
+            }
+            ?: Regex("""\(((?:19|20)\d{2})\)""").find(rawTitle)?.groupValues?.get(1)?.toIntOrNull()
         val status = info.firstOrNull { it.startsWith("Status", ignoreCase = true) }
         val tags = doc.select(".genxed a, .info-content .genxed a").map { it.text().trim() }.filter { it.isNotBlank() }
         val score = doc.selectFirst(".rating strong, .numscore")?.text()
@@ -147,7 +211,11 @@ class Oppadrama : MainAPI() {
             .map { it.text().trim() }.filter { it.isNotBlank() }
         val trailer = doc.selectFirst("a.trailerbutton[href], iframe[src*='youtube.com/embed']")
             ?.let { it.attr("href").ifBlank { it.attr("src") } }
-        val recommendations = doc.select(".listupd article.bs").mapNotNull { toSearchResponse(it) }
+        val recommendations = doc.select(".listupd article.bs")
+            .mapNotNull { toSearchResponse(it) }
+            .distinctBy { it.url }
+            .filterNot { it.url.trimEnd('/') == url.trimEnd('/') }
+            .take(20)
 
         val epEls = episodeLinks(doc)
         val typeInfo = info.firstOrNull { it.startsWith("Tipe", ignoreCase = true) || it.startsWith("Type", ignoreCase = true) }
@@ -173,6 +241,8 @@ class Oppadrama : MainAPI() {
             return response
         }
 
+        val titleSeason = Regex("""Season\s*(\d+)""", RegexOption.IGNORE_CASE)
+            .find(rawTitle)?.groupValues?.get(1)?.toIntOrNull() ?: 1
         val episodes = epEls.mapNotNull { a ->
             val epUrl = fixUrlNull(a.attr("href")) ?: return@mapNotNull null
             val numText = a.selectFirst(".epl-num")?.text().orEmpty()
@@ -180,11 +250,23 @@ class Oppadrama : MainAPI() {
             val epNum = Regex("""(\d+)""").find(numText)?.value?.toIntOrNull()
                 ?: Regex("""(?:Episode|Ep)\s*(\d+)""", RegexOption.IGNORE_CASE).find(label)?.groupValues?.get(1)?.toIntOrNull()
                 ?: Regex("""episode-(\d+)""", RegexOption.IGNORE_CASE).find(epUrl)?.groupValues?.get(1)?.toIntOrNull()
+            val season = Regex("""Season\s*(\d+)""", RegexOption.IGNORE_CASE)
+                .find(label)?.groupValues?.get(1)?.toIntOrNull()
+                ?: Regex("""season-(\d+)""", RegexOption.IGNORE_CASE)
+                    .find(epUrl)?.groupValues?.get(1)?.toIntOrNull()
+                ?: titleSeason
             newEpisode(epUrl) {
                 this.name = if (epNum != null) "Episode $epNum" else label.ifBlank { "Episode" }
+                this.season = season
                 this.episode = epNum
             }
-        }.reversed().ifEmpty { listOf(newEpisode(url) { this.name = "Episode 1"; this.episode = 1 }) }
+        }.distinctBy { it.data }
+            .sortedWith(compareBy({ it.season ?: titleSeason }, { it.episode ?: Int.MAX_VALUE }))
+            .ifEmpty {
+                listOf(newEpisode(url) {
+                    this.name = "Episode 1"; this.season = titleSeason; this.episode = 1
+                })
+            }
 
         val response = newTvSeriesLoadResponse(title, url, TvType.AsianDrama, episodes) {
             this.posterUrl = poster
@@ -506,11 +588,13 @@ class Oppadrama : MainAPI() {
                 when {
                     embed.contains("abyssplayer") || embed.contains("hydrax") || embed.contains("abysscdn") ->
                         extractAbyss(embed, data, subtitleCallback, counting)
-                    embed.contains("embedorigin") || embed.contains("vidara") ->
-                        extractVidara(
-                            embed, data, counting,
-                            webViewTimeout = if (found) 10_000L else 40_000L
-                        )
+                    embed.contains("embedorigin") || embed.contains("vidara") -> {
+                        // Abyss/server lain sudah memberi link: Vidara yang
+                        // lambat dilewati saja.
+                        if (!found) {
+                            extractVidara(embed, data, counting, webViewTimeout = 15_000L)
+                        }
+                    }
                     else -> loadExtractor(embed, data, subtitleCallback, counting)
                 }
             }

@@ -1,6 +1,7 @@
 package com.indo
 
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
 import com.lagradost.cloudstream3.utils.AppUtils.tryParseJson
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.Qualities
@@ -17,7 +18,7 @@ class MovieBox : MainAPI() {
     override val hasMainPage = true
     override var lang = "id"
     override val hasDownloadSupport = true
-    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime)
+    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime, TvType.Others)
 
     private var bearerToken: String? = null
 
@@ -91,6 +92,9 @@ class MovieBox : MainAPI() {
     // subjectType 2 adalah series biasa, bukan anime. Label Anime hanya
     // bila genre-nya memang mengandung Anime.
     private fun toTvType(subjectType: Int?, genre: String? = null): TvType = when {
+        // subjectType 6 adalah musik/audio; katalog tetap tampil, tetapi
+        // labelnya bukan Movie.
+        subjectType == 6 -> TvType.Others
         genre?.contains("Anime", ignoreCase = true) == true -> TvType.Anime
         subjectType == 2 || subjectType == 3 -> TvType.TvSeries
         else -> TvType.Movie
@@ -137,6 +141,11 @@ class MovieBox : MainAPI() {
                 this.score = Score.from10(imdbRating)
                 this.year = year
             }
+            TvType.Others -> newMovieSearchResponse(title, "$mainUrl/moviesDetail/$path", TvType.Others) {
+                this.posterUrl = cover
+                this.score = Score.from10(imdbRating)
+                this.year = year
+            }
             else -> newMovieSearchResponse(title, "$mainUrl/moviesDetail/$path", TvType.Movie) {
                 this.posterUrl = cover
                 this.score = Score.from10(imdbRating)
@@ -151,8 +160,11 @@ class MovieBox : MainAPI() {
         val items = toSubjectList(raw)
             .mapNotNull { toSearchResponseFromSubject(it) }
             .distinctBy { it.url }
+        val pager = (tryParseJson<Map<String, Any?>>(raw)?.get("data") as? Map<*, *>)
+            ?.get("pager") as? Map<*, *>
+        val hasNext = (pager?.get("hasMore") as? Boolean) ?: items.isNotEmpty()
 
-        return newHomePageResponse(request.name, items)
+        return newHomePageResponse(request.name, items, hasNext = hasNext)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
@@ -165,7 +177,7 @@ class MovieBox : MainAPI() {
             )
             val allItems = mutableListOf<Map<String, Any?>>()
             var page = 1
-            val maxPages = 10
+            val maxPages = 3
             var hasMore = true
 
             while (page <= maxPages && hasMore) {
@@ -222,11 +234,30 @@ class MovieBox : MainAPI() {
         val plot = subject["description"]?.toString()
         val poster = (subject["cover"] as? Map<*, *>)?.get("url")?.toString()
         val tags = subject["genre"]?.toString()?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }.orEmpty()
-        val tvType = toTvType(toInt(subject["subjectType"]), subject["genre"]?.toString())
-        // Nama field durasi/trailer/backdrop di respons detail API ini
-        // tidak tersedia, jadi tidak ditebak.
-        // Ketiganya diisi TmdbHelper.enrich di bawah (pencocokan ketat,
-        // hanya field kosong).
+        val subjectType = toInt(subject["subjectType"])
+        val tvType = toTvType(subjectType, subject["genre"]?.toString())
+        // Field API terbukti ada: duration (detik), stills.url (backdrop),
+        // trailer.videoAddress.url, dan data.stars (nama/karakter/avatar).
+        // Yang kosong tetap diisi TmdbHelper.enrich (pencocokan ketat).
+        val durationSec = toInt(subject["duration"]) ?: 0
+        val durationMin = if (durationSec > 0) (durationSec / 60).takeIf { it > 0 } else null
+        val backdrop = (subject["stills"] as? Map<*, *>)?.get("url")?.toString()
+            ?.takeIf { it.startsWith("http") }
+        val trailerUrl = ((subject["trailer"] as? Map<*, *>)?.get("videoAddress") as? Map<*, *>)
+            ?.get("url")?.toString()?.takeIf { it.startsWith("http") }
+        val stars = (data["stars"] as? List<*>)
+            ?.mapNotNull { it as? Map<*, *> }
+            ?.mapNotNull { star ->
+                val starName = star["name"]?.toString()?.ifBlank { null } ?: return@mapNotNull null
+                ActorData(
+                    actor = Actor(
+                        starName,
+                        star["avatarUrl"]?.toString()?.takeIf { it.startsWith("http") }
+                    ),
+                    roleString = star["character"]?.toString()?.ifBlank { null }
+                )
+            }
+            .orEmpty()
         val year = subject["releaseDate"]?.toString()?.take(4)?.toIntOrNull()
         val dubs = (subject["dubs"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
 
@@ -264,12 +295,16 @@ class MovieBox : MainAPI() {
 
             val response = newTvSeriesLoadResponse(title, url, tvType, episodes) {
                 this.posterUrl = poster
+                this.backgroundPosterUrl = backdrop
                 this.plot = plot
                 this.tags = tags
                 this.year = year
+                this.duration = durationMin
+                if (stars.isNotEmpty()) this.actors = stars
+                addTrailer(trailerUrl)
                 this.score = Score.from10(imdbRating)
             }
-            TmdbHelper.enrich(response, isMovie = false)
+            if (subjectType != 6) TmdbHelper.enrich(response, isMovie = false)
             return response
         }
 
@@ -279,12 +314,16 @@ class MovieBox : MainAPI() {
 
         val response = newMovieLoadResponse(title, url, tvType, "$mainUrl/movies/$detailPath?id=$subjectId&type=/movie/detail&detailSe=$defaultSe&detailEp=$defaultEp&lang=en") {
             this.posterUrl = poster
+            this.backgroundPosterUrl = backdrop
             this.plot = plot
             this.tags = tags
             this.year = year
+            this.duration = durationMin
+            if (stars.isNotEmpty()) this.actors = stars
+            addTrailer(trailerUrl)
             this.score = Score.from10(imdbRating)
         }
-        TmdbHelper.enrich(response, isMovie = true)
+        if (subjectType != 6) TmdbHelper.enrich(response, isMovie = true)
         return response
     }
 
@@ -325,17 +364,37 @@ class MovieBox : MainAPI() {
             listOf(mapOf<String, Any?>("subjectId" to subjectId, "lanName" to "Original"))
         }
 
-        var found = false
+        // Hanya dub Original dan Indonesian yang diproses (daftar dub bisa
+        // belasan bahasa dan menghasilkan puluhan link duplikat). Bila
+        // keduanya tidak ada, cukup dub pertama.
+        fun isOriginal(dub: Map<*, *>): Boolean =
+            dub["original"] as? Boolean == true ||
+                dub["lanName"]?.toString()?.contains("Original", true) == true
+        fun isIndonesian(dub: Map<*, *>): Boolean =
+            dub["lanCode"]?.toString()?.equals("id", true) == true ||
+                dub["lanName"]?.toString()?.contains("Indonesian", true) == true ||
+                dub["lanName"]?.toString()?.contains("Indonesia", true) == true
+        val prioritized = (allDubs.filter { isOriginal(it) }.take(1) +
+            allDubs.filter { isIndonesian(it) && !isOriginal(it) }.take(2))
+            .distinctBy { it["subjectId"]?.toString() }
+        val selectedDubs = prioritized.ifEmpty { allDubs.take(1) }
 
-        for (dub in allDubs) {
+        var found = false
+        val seenStreams = mutableSetOf<String>()
+        val seenCaptions = mutableSetOf<String>()
+
+        for ((dubIndex, dub) in selectedDubs.withIndex()) {
             val dubId = dub["subjectId"]?.toString() ?: continue
             val dubName = dub["lanName"]?.toString() ?: "Unknown"
 
+            // Konfigurasi cadangan (se/ep alternatif) hanya untuk dub pertama.
             val tryConfigs = mutableListOf(Pair(se, ep))
-            if (se == "0" && ep == "0") {
-                tryConfigs.add(Pair("1", "1"))
-            } else {
-                tryConfigs.add(Pair("0", "0"))
+            if (dubIndex == 0) {
+                if (se == "0" && ep == "0") {
+                    tryConfigs.add(Pair("1", "1"))
+                } else {
+                    tryConfigs.add(Pair("0", "0"))
+                }
             }
 
             var dubFound = false
@@ -374,6 +433,10 @@ class MovieBox : MainAPI() {
                     val u = item["url"]?.toString()?.takeIf { it.startsWith("http") } ?: return@forEach
                     val res = item["resolutions"]?.toString()
                     val streamId = item["id"]?.toString()?.takeIf { it.isNotBlank() }
+                    // Dedup antar-dub/konfigurasi: id stream bila ada,
+                    // selain itu path URL tanpa query.
+                    val streamKey = streamId ?: u.substringBefore("?")
+                    if (!seenStreams.add(streamKey)) return@forEach
 
                     val label = if (dubs.isNotEmpty()) "$dubName ${res ?: "Auto"}" else "${res ?: "Auto"}"
 
@@ -414,12 +477,11 @@ class MovieBox : MainAPI() {
                     val capRoot = tryParseJson<Map<String, Any?>>(capRaw)
                     val capData = capRoot?.get("data") as? Map<*, *>
                     val captions = capData?.get("captions") as? List<*>
-                    val seenCaptions = mutableSetOf<String>()
                     captions?.forEach { cap ->
                         val capMap = cap as? Map<*, *> ?: return@forEach
                         val capUrl = capMap["url"]?.toString()?.takeIf { it.isNotBlank() } ?: return@forEach
-                        if (!seenCaptions.add(capUrl)) return@forEach
                         val capLang = capMap["lanName"]?.toString() ?: capMap["lan"]?.toString() ?: "Unknown"
+                        if (!seenCaptions.add("$capLang|$capUrl")) return@forEach
                         subtitleCallback(SubtitleFile(capLang, capUrl))
                     }
                 } catch (_: Exception) {

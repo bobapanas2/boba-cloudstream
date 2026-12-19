@@ -1,13 +1,18 @@
 package com.indo
 
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.nicehttp.JsonAsString
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 class LK21 : MainAPI() {
@@ -37,6 +42,60 @@ class LK21 : MainAPI() {
         "User-Agent" to userAgent,
         "Referer" to if (isMovie) "$movieUrl/" else "$seriesUrl/"
     )
+
+    private val cfKiller = CloudflareKiller()
+    private val cfMutex = Mutex()
+
+    private fun isChallenge(html: String): Boolean {
+        val lower = html.lowercase()
+        return lower.contains("just a moment") ||
+            lower.contains("challenges.cloudflare.com") ||
+            lower.contains("cf-chl") ||
+            lower.contains("attention required") ||
+            lower.contains("checking your browser")
+    }
+
+    // Jalur biasa dulu; CloudflareKiller hanya bila ada challenge dan
+    // selalu diserialkan (tidak aman untuk permintaan paralel ke host
+    // yang sama). UA desktop tidak dikirim pada jalur killer karena
+    // cookie clearance terikat UA WebView perangkat.
+    private suspend fun fetchDoc(url: String, reqHeaders: Map<String, String>): Document {
+        val killerHeaders = reqHeaders - "User-Agent"
+        if (cfKiller.savedCookies.isNotEmpty()) {
+            val solved = cfMutex.withLock {
+                app.get(url, headers = killerHeaders, interceptor = cfKiller, timeout = 60L).text
+            }
+            if (!isChallenge(solved)) return Jsoup.parse(solved, url)
+        }
+        val plain = runCatching {
+            app.get(url, headers = reqHeaders, timeout = 20L).text
+        }.getOrNull()
+        if (!plain.isNullOrBlank() && !isChallenge(plain)) return Jsoup.parse(plain, url)
+        val solved = cfMutex.withLock {
+            app.get(url, headers = killerHeaders, interceptor = cfKiller, timeout = 60L).text
+        }
+        if (isChallenge(solved)) {
+            throw ErrorLoadingException("LK21 masih tertahan verifikasi Cloudflare. Coba lagi sebentar lagi.")
+        }
+        return Jsoup.parse(solved, url)
+    }
+
+    // "Dune: Part Two (2024)", "Squid Game - Series" -> judul bersih.
+    private fun cleanTitle(raw: String): String {
+        return raw
+            .replace(Regex("""^(?:Lk21\s*|Nonton(?: movie)?\s*|Streaming\s*)""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*Sub Indo.*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*streaming gratis$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*\((?:19|20)\d{2}\)\s*"""), " ")
+            .replace(Regex("""\s*-\s*Series\s*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s{2,}"""), " ")
+            .trim()
+    }
+
+    // Kandidat pertama srcset ("url 300w, url2 600w" -> "url").
+    private fun firstSrcset(srcset: String?): String? =
+        srcset?.split(",")?.firstOrNull()?.trim()?.split(Regex("""\s+"""))?.firstOrNull()
+            ?.ifBlank { null }
 
     /**
      * Ikuti redirect portal resmi sekali saja lalu cache di memori.
@@ -122,40 +181,60 @@ class LK21 : MainAPI() {
         val isMovieReq = data.contains("lk21official")
         val reqHeaders = headersFor(isMovieReq)
 
-        val doc = app.get(url, headers = reqHeaders).document
-        val items = doc.select("article[itemscope], article").mapNotNull { toSearchResponse(it, isMovieReq) }
-        return newHomePageResponse(request.name, items)
+        val doc = fetchDoc(url, reqHeaders)
+        val items = doc.select("article[itemscope], article")
+            .mapNotNull { toSearchResponse(it, isMovieReq) }
+            .distinctBy { it.url }
+        if (items.isEmpty() && page <= 1) {
+            // Baris kosong tidak boleh diam-diam: error jujur agar
+            // penyebabnya (challenge/katalog berubah) terlihat.
+            throw ErrorLoadingException("Katalog LK21 kosong dari server. Coba lagi sebentar lagi.")
+        }
+        val hasNext = items.isNotEmpty() && (
+            doc.selectFirst(
+                "a.next, .pagination a[href*='/page/${page + 1}'], " +
+                    "a[href*='page=${page + 1}']"
+            ) != null ||
+                doc.selectFirst(".pagination, .nav-links") == null
+            )
+        return newHomePageResponse(request.name, items, hasNext = hasNext)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         ensureDomains()
         val searchUrl = "$seriesUrl/search?s=${query.trim().replace(" ", "+")}"
-        val doc = app.get(searchUrl, headers = headersFor(false)).document
-        val body = doc.selectFirst("body")
+        // Ambil data-search_url dari halaman pencarian, tetapi kegagalannya
+        // (mis. challenge) tidak boleh mematikan search sebelum API sehat
+        // dicoba: jatuh ke basis bawaan.
+        val doc = runCatching { fetchDoc(searchUrl, headersFor(false)) }.getOrNull()
+        val body = doc?.selectFirst("body")
         val apiBase = body?.attr("data-search_url")?.ifBlank { null } ?: "https://gudangvape.com/"
         val thumbBase = body?.attr("data-thumbnail_url")?.ifBlank { null } ?: "https://poster.assetsy.de/wp-content/uploads/"
 
         val encodedQuery = java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        val apiUrl = "${apiBase.trimEnd('/')}/search.php?s=$encodedQuery&page=1"
-
-        val apiRes = try {
-            app.get(
-                apiUrl,
-                headers = mapOf(
-                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-                    "Referer" to "$seriesUrl/",
-                    "Origin" to seriesUrl
-                )
-            ).text
-        } catch (_: Exception) {
-            null
-        }
-
-        if (!apiRes.isNullOrBlank()) {
-            val json = try { JSONObject(apiRes) } catch (_: Exception) { null }
-            val data = json?.optJSONArray("data")
-            if (data != null && data.length() > 0) {
-                val results = mutableListOf<SearchResponse>()
+        val results = mutableListOf<SearchResponse>()
+        var totalPages = 1
+        var page = 1
+        while (page <= minOf(3, totalPages)) {
+            val apiUrl = "${apiBase.trimEnd('/')}/search.php?s=$encodedQuery&page=$page"
+            val apiRes = runCatching {
+                app.get(
+                    apiUrl,
+                    headers = mapOf(
+                        "User-Agent" to userAgent,
+                        "Referer" to "$seriesUrl/",
+                        "Origin" to seriesUrl
+                    )
+                ).text
+            }.getOrNull()
+            if (apiRes.isNullOrBlank()) break
+            val json = runCatching { JSONObject(apiRes) }.getOrNull() ?: break
+            totalPages = listOf("totalPages", "total_pages", "pages", "lastPage")
+                .firstNotNullOfOrNull { json.optInt(it).takeIf { v -> v > 0 } }
+                ?: totalPages
+            val data = json.optJSONArray("data") ?: break
+            if (data.length() == 0) break
+            run {
                 for (i in 0 until data.length()) {
                     val item = data.optJSONObject(i) ?: continue
                     val slug = item.optString("slug").trim().removePrefix("/")
@@ -166,7 +245,7 @@ class LK21 : MainAPI() {
                     val href = if (isSeries) "$seriesUrl/$slug" else "$movieUrl/$slug"
 
                     val rawTitle = item.optString("title").ifBlank { slug }
-                    val title = rawTitle.replace(Regex("""\(\d{4}\).*$"""), "").trim().ifBlank { rawTitle }
+                    val title = cleanTitle(rawTitle).ifBlank { rawTitle }
                     val posterPath = item.optString("poster")
                     val posterUrl = if (posterPath.isNotBlank()) {
                         if (posterPath.startsWith("http")) posterPath else "${thumbBase.trimEnd('/')}/$posterPath"
@@ -188,13 +267,17 @@ class LK21 : MainAPI() {
                         })
                     }
                 }
-                if (results.isNotEmpty()) {
-                    return results
-                }
             }
+            page++
+        }
+        if (results.isNotEmpty()) {
+            return results.distinctBy { it.url }
         }
 
-        return doc.select("article[itemscope], article").mapNotNull { toSearchResponse(it) }
+        return doc?.select("article[itemscope], article")
+            ?.mapNotNull { toSearchResponse(it) }
+            ?.distinctBy { it.url }
+            ?: emptyList()
     }
 
     private fun toSearchResponse(element: Element, forceMovie: Boolean? = null): SearchResponse? {
@@ -211,16 +294,15 @@ class LK21 : MainAPI() {
         val base = if (isSeries) seriesUrl else movieUrl
         val href = if (rawHref.startsWith("http")) rawHref else "$base/${rawHref.removePrefix("/")}"
 
-        val title = element.selectFirst("h3.poster-title, [itemprop=name], h3")?.text()?.trim()
-            ?: link.attr("title")
-                .replace(Regex("^(?:Nonton movie|Nonton|Streaming)\\s*", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("\\s*streaming gratis$", RegexOption.IGNORE_CASE), "")
-                .trim()
+        val rawCardTitle = element.selectFirst("h3.poster-title, [itemprop=name], h3")?.text()?.trim()
+            ?: link.attr("title").trim()
+        val title = cleanTitle(rawCardTitle)
         if (title.isBlank()) return null
 
-        val poster = element.selectFirst("picture source[srcset]")?.attr("srcset")
+        val poster = firstSrcset(element.selectFirst("picture source[srcset]")?.attr("srcset"))
             ?: element.selectFirst("img[itemprop=image], img")?.let { img ->
-                img.attr("src").ifBlank { img.attr("data-src") }
+                firstSrcset(img.attr("srcset"))
+                    ?: img.attr("src").ifBlank { img.attr("data-src") }.ifBlank { null }
             }
         val score = element.selectFirst("span[itemprop=ratingValue]")?.text()?.toDoubleOrNull()
         val year = element.selectFirst("span.year, [itemprop=datePublished]")?.text()?.trim()?.toIntOrNull()
@@ -244,7 +326,7 @@ class LK21 : MainAPI() {
         ensureDomains()
         val fixedUrl = rewriteHost(url)
         val isMovieUrl = fixedUrl.contains("lk21official")
-        val doc = app.get(fixedUrl, headers = headersFor(isMovieUrl)).document
+        val doc = fetchDoc(fixedUrl, headersFor(isMovieUrl))
 
         val historyJson = try {
             doc.selectFirst("script#watch-history-data")?.data()?.let { JSONObject(it) }
@@ -256,15 +338,13 @@ class LK21 : MainAPI() {
             ?: doc.selectFirst("h1.entry-title, h1")?.text()?.trim()
             ?: "LK21"
 
-        val title = rawTitle
-            .replace(Regex("^(?:Lk21\\s*|Nonton\\s*)", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\s*Sub Indo.*$", RegexOption.IGNORE_CASE), "")
-            .trim()
+        val title = cleanTitle(rawTitle).ifBlank { rawTitle.trim() }
 
         val poster = historyJson?.optString("poster")?.ifBlank { null }
             ?: doc.selectFirst("meta[property='og:image']")?.attr("content")
             ?: doc.selectFirst("figure.poster img, picture img, figure img, .poster img")?.let { img ->
-                img.attr("src").ifBlank { img.attr("data-src") }
+                firstSrcset(img.attr("srcset"))
+                    ?: img.attr("src").ifBlank { img.attr("data-src") }.ifBlank { null }
             }
 
         val plot = doc.selectFirst("div.synopsis, [itemprop=description]")?.text()?.trim()
@@ -511,7 +591,7 @@ class LK21 : MainAPI() {
         ensureDomains()
         val fixedData = rewriteHost(data)
         val isMovieData = fixedData.contains("lk21official")
-        val doc = app.get(fixedData, headers = headersFor(isMovieData)).document
+        val doc = fetchDoc(fixedData, headersFor(isMovieData))
 
         val playerElements = doc.select("#player-list li a")
         val playerList = if (playerElements.isNotEmpty()) {
@@ -530,16 +610,25 @@ class LK21 : MainAPI() {
             } else emptyList()
         }
 
-        // Prioritize Hydrax servers first
-        val sortedPlayerList = playerList.sortedByDescending { (name, url) ->
-            name.contains("hydrax", ignoreCase = true) || url.contains("hydrax", ignoreCase = true)
-        }
+        // Prioritize Hydrax servers first; server yang sama tidak diproses dua kali.
+        val sortedPlayerList = playerList.distinctBy { it.second }
+            .sortedByDescending { (name, url) ->
+                name.contains("hydrax", ignoreCase = true) || url.contains("hydrax", ignoreCase = true)
+            }
 
         // foundAny hanya true bila callback benar-benar terpanggil.
+        // Link dan subtitle yang sama dari server berbeda hanya dikirim sekali.
         var foundAny = false
+        val seenLinks = mutableSetOf<String>()
         val counting: (ExtractorLink) -> Unit = { link ->
-            foundAny = true
-            callback(link)
+            if (seenLinks.add(link.url)) {
+                foundAny = true
+                callback(link)
+            }
+        }
+        val seenSubs = mutableSetOf<String>()
+        val dedupSubs: (SubtitleFile) -> Unit = { sub ->
+            if (seenSubs.add(sub.url)) subtitleCallback(sub)
         }
 
         for ((serverName, playerUrl) in sortedPlayerList) {
@@ -563,7 +652,7 @@ class LK21 : MainAPI() {
                     val embedUrl = try { JSONObject(postRes).optString("embedUrl") } catch (e: Exception) { null }
                     if (!embedUrl.isNullOrBlank()) {
                         if (host.equals("hydrax", ignoreCase = true) || isAbyssUrl(embedUrl)) {
-                            extractHydrax(embedUrl, playerUrl, subtitleCallback, counting)
+                            extractHydrax(embedUrl, playerUrl, dedupSubs, counting)
                         } else if (embedUrl.contains("playcdn.de")) {
                             val slug = embedUrl.substringAfterLast("/").substringBefore("?")
                             val verifyRes = app.get(
@@ -611,13 +700,13 @@ class LK21 : MainAPI() {
                                 }
                             }
                         } else {
-                            loadExtractor(embedUrl, playerUrl, subtitleCallback, counting)
+                            loadExtractor(embedUrl, playerUrl, dedupSubs, counting)
                         }
                     }
                 } else if (isAbyssUrl(playerUrl)) {
-                    extractHydrax(playerUrl, fixedData, subtitleCallback, counting)
+                    extractHydrax(playerUrl, fixedData, dedupSubs, counting)
                 } else {
-                    loadExtractor(playerUrl, fixedData, subtitleCallback, counting)
+                    loadExtractor(playerUrl, fixedData, dedupSubs, counting)
                 }
             } catch (e: Exception) {
                 // Abaikan server bermasalah, lanjutkan ke server berikutnya

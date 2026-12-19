@@ -36,17 +36,27 @@ class Ngefilm : MainAPI() {
     private val cfKiller = CloudflareKiller()
 
     // Situs kadang menjawab halaman verifikasi ("One moment" / "Mohon tunggu");
-    // ulangi pengambilan dokumen maks 3x dengan jeda singkat.
+    // ulangi pengambilan dokumen sampai 5x dengan backoff. Bila akhir masih
+    // challenge, lempar error jujur — jangan kembalikan halaman verifikasi
+    // seolah detail/katalog (judul palsu "Ngefilm").
     private suspend fun getDocument(url: String): Document {
         var doc = app.get(url, headers = headers, interceptor = cfKiller).document
         var attempt = 1
-        while (attempt < 3 && isChallengePage(doc)) {
+        while (attempt < 5 && isChallengePage(doc)) {
             delay(1_500L * attempt)
             doc = app.get(url, headers = headers, interceptor = cfKiller).document
             attempt++
         }
+        if (isChallengePage(doc)) {
+            throw ErrorLoadingException("Ngefilm masih tertahan verifikasi. Coba lagi sebentar lagi.")
+        }
         return doc
     }
+
+    // Rating 7.0 persis adalah placeholder situs, bukan rating asli;
+    // perlakukan sebagai kosong agar TMDB bisa mengisi.
+    private fun realScore(raw: Double?): Double? =
+        raw?.takeIf { it > 0.0 && it != 7.0 }
 
     private fun isChallengePage(doc: Document): Boolean {
         val title = doc.title()
@@ -84,7 +94,14 @@ class Ngefilm : MainAPI() {
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val doc = getDocument(pageUrl(request.data, page))
         val items = doc.select(cardSelector).mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
-        return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
+        // hasNext jujur dari tautan pagination bila markupnya ada.
+        val nextLink = doc.selectFirst(
+            "a.next, .pagination a[href*='/page/${page + 1}/'], " +
+                ".pagination a[href*='paged=${page + 1}'], a[href*='/page/${page + 1}/?s=']"
+        )
+        val hasPagination = doc.selectFirst(".pagination, .nav-links, .page-numbers") != null
+        val hasNext = items.isNotEmpty() && (nextLink != null || !hasPagination)
+        return newHomePageResponse(request.name, items, hasNext = hasNext)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
@@ -102,6 +119,8 @@ class Ngefilm : MainAPI() {
         return raw
             .replace(Regex("""^(?:Permalink (?:ke|to):|Nonton(?: Film)?)\s*""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s*Sub(?:title)?\s*Indo(?:nesia)?.*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*\((?:19|20)\d{2}\)\s*"""), " ")
+            .replace(Regex("""\s{2,}"""), " ")
             .trim()
     }
 
@@ -123,8 +142,8 @@ class Ngefilm : MainAPI() {
         if (title.isBlank()) return null
 
         val poster = element.selectFirst(".content-thumbnail img, img")?.imageUrl()
-        val score = element.selectFirst(".gmr-rating-item")?.text()?.trim()?.toDoubleOrNull()
-        val year = Regex("""\((\d{4})\)""").find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val score = realScore(element.selectFirst(".gmr-rating-item")?.text()?.trim()?.toDoubleOrNull())
+        val year = Regex("""\((\d{4})\)""").find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
         val quality = element.selectFirst(".gmr-quality-item a, .gmr-quality-item")?.text()?.trim()
         val isSeries = href.contains("/tv/") || href.contains("/eps/") ||
             element.selectFirst(".gmr-numbeps") != null || element.text().contains("Eps:")
@@ -156,15 +175,19 @@ class Ngefilm : MainAPI() {
                 ?.let { doc = it }
         }
 
-        val rawTitle = doc.selectFirst("h1.entry-title, h1")?.text()?.trim() ?: name
+        val rawTitle = doc.selectFirst("h1.entry-title, h1")?.text()?.trim().orEmpty()
         val title = cleanTitle(rawTitle)
+        if (title.isBlank() || title.equals(name, ignoreCase = true)) {
+            // Detail palsu dari halaman verifikasi/kosong tidak boleh tampil.
+            throw ErrorLoadingException("Detail Ngefilm tidak terbaca dari server. Coba lagi sebentar lagi.")
+        }
         val poster = doc.selectFirst("figure.pull-left img, .gmr-movie-data img, .content-thumbnail img")?.imageUrl()
             ?: cleanPoster(doc.selectFirst("meta[property='og:image']")?.attr("content"))
         val plot = doc.select(".entry-content[itemprop=description] p, .entry-content p")
             .map { it.text().trim() }
             .firstOrNull { it.isNotBlank() && !it.startsWith("Download", ignoreCase = true) }
             ?: doc.selectFirst("meta[property='og:description']")?.attr("content")?.trim()
-        val score = doc.selectFirst("[itemprop='ratingValue']")?.text()?.trim()?.toDoubleOrNull()
+        val score = realScore(doc.selectFirst("[itemprop='ratingValue']")?.text()?.trim()?.toDoubleOrNull())
         val yearEl = doc.selectFirst(".gmr-moviedata a[href*='/year/']")
         val year = yearEl?.text()
             ?.let { Regex("""(\d{4})""").find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
@@ -188,12 +211,17 @@ class Ngefilm : MainAPI() {
         val recommendations = run {
             val relatedTitle = doc.selectFirst(".gmr-related-title")
             val cards: List<Element> = if (relatedTitle != null) {
-                // Naik ke wadah terdekat yang memuat kartu article.item di sekitar judul terkait.
+                // Naik maks 3 tingkat ke wadah terdekat yang memuat kartu
+                // terkait; memanjat sampai body akan mengambil seluruh
+                // katalog/sidebar sebagai "rekomendasi".
                 var container: Element? = relatedTitle.parent()
                 var found: List<Element> = emptyList()
-                while (container != null && found.isEmpty()) {
+                var depth = 0
+                while (container != null && found.isEmpty() && depth < 3) {
+                    if (container.tagName() == "body" || container.tagName() == "main") break
                     found = container.select("article.item, article.item-infinite")
                     container = container.parent()
+                    depth++
                 }
                 found
             } else {
@@ -202,12 +230,20 @@ class Ngefilm : MainAPI() {
             cards.mapNotNull { toSearchResponse(it) }
                 .distinctBy { it.url }
                 .filterNot { it.url.trimEnd('/') == url.trimEnd('/') }
+                .take(20)
         }
 
         val duration = parseDuration(doc.select(".gmr-moviedata").text())
         val episodeLinks = doc.select(".gmr-listseries a[href*='/eps/']")
         val isSeries = url.contains("/tv/") || url.contains("/eps/") || episodeLinks.isNotEmpty()
 
+        // Season bawaan dari judul/URL halaman (mis. "Squid Game Season 3"
+        // bukan Season 1) bila label episode tidak menyebut season.
+        val titleSeason = Regex("""Season\s*(\d+)""", RegexOption.IGNORE_CASE)
+            .find(rawTitle)?.groupValues?.get(1)?.toIntOrNull()
+            ?: Regex("""season-(\d+)""", RegexOption.IGNORE_CASE)
+                .find(url)?.groupValues?.get(1)?.toIntOrNull()
+            ?: 1
         val response = if (isSeries) {
             val episodes = episodeLinks.mapIndexedNotNull { index, a ->
                 val epUrl = fixUrlNull(a.attr("href")) ?: return@mapIndexedNotNull null
@@ -218,12 +254,12 @@ class Ngefilm : MainAPI() {
                 newEpisode(epUrl) {
                     this.name = label.ifBlank { "Episode ${index + 1}" }
                     this.season = sMatch?.groupValues?.get(1)?.toIntOrNull()
-                        ?: urlMatch?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                        ?: urlMatch?.groupValues?.get(1)?.toIntOrNull() ?: titleSeason
                     this.episode = sMatch?.groupValues?.get(2)?.toIntOrNull()
                         ?: urlMatch?.groupValues?.get(2)?.toIntOrNull()
                         ?: epOnly?.groupValues?.get(1)?.toIntOrNull() ?: (index + 1)
                 }
-            }.ifEmpty { listOf(newEpisode(url) { this.name = "Episode 1"; this.season = 1; this.episode = 1 }) }
+            }.ifEmpty { listOf(newEpisode(url) { this.name = "Episode 1"; this.season = titleSeason; this.episode = 1 }) }
 
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
                 this.posterUrl = poster
