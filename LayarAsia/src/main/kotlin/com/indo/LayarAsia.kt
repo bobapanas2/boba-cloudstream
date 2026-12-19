@@ -12,6 +12,9 @@ import com.lagradost.nicehttp.JsonAsString
 import org.json.JSONObject
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import org.jsoup.Jsoup
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.IvParameterSpec
@@ -27,18 +30,64 @@ class LayarAsia : MainAPI() {
 
     private val cfKiller = CloudflareKiller()
 
+    // Tanpa User-Agent kustom: cookie cf_clearance dari WebView
+    // CloudflareKiller terikat pada UA WebView perangkat, jadi UA
+    // desktop di sini membuat clearance tidak diakui dan challenge
+    // berulang tanpa katalog pernah terisi.
     private val headers = mapOf(
-        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-        "Referer" to "$mainUrl/"
+        "Referer" to "$mainUrl/",
+        "Accept-Language" to "id-ID,id;q=0.9,en;q=0.8"
     )
+
+    // CloudflareKiller tidak aman untuk permintaan paralel ke host yang
+    // sama (seksi beranda dimuat bersamaan dan bisa saling mengunci
+    // sampai skeleton tidak pernah terisi), jadi jalur killer selalu
+    // diserialkan. Jalur biasa dicoba dulu: bila tidak ada challenge,
+    // WebView tidak perlu dibuka sama sekali.
+    private val cfMutex = Mutex()
+
+    private fun isChallenge(html: String): Boolean {
+        val lower = html.lowercase()
+        return lower.contains("just a moment") ||
+            lower.contains("challenges.cloudflare.com") ||
+            lower.contains("cf-chl") ||
+            lower.contains("attention required")
+    }
+
+    private suspend fun fetchText(url: String, reqHeaders: Map<String, String> = headers): String {
+        // Sudah pernah lolos verifikasi: langsung jalur killer agar
+        // cookie clearance ikut terkirim.
+        if (cfKiller.savedCookies.isNotEmpty()) {
+            val solved = cfMutex.withLock {
+                app.get(url, headers = reqHeaders, interceptor = cfKiller, timeout = 60L).text
+            }
+            if (!isChallenge(solved)) return solved
+        }
+        val plain = try {
+            app.get(url, headers = reqHeaders, timeout = 20L).text
+        } catch (_: Exception) {
+            null
+        }
+        if (!plain.isNullOrBlank() && !isChallenge(plain)) return plain
+        val solved = cfMutex.withLock {
+            app.get(url, headers = reqHeaders, interceptor = cfKiller, timeout = 60L).text
+        }
+        if (isChallenge(solved)) {
+            throw ErrorLoadingException("LayarAsia masih tertahan verifikasi Cloudflare. Coba lagi sebentar lagi.")
+        }
+        return solved
+    }
+
+    private suspend fun fetchDoc(url: String): Document =
+        Jsoup.parse(fetchText(url), url)
 
     override val mainPage = mainPageOf(
         "$mainUrl/" to "Rilisan Terbaru",
-        "$mainUrl/series/?genre%5B%5D=drama-korea&status=&type=&order=update" to "Drakor",
-        "$mainUrl/series/?country%5B%5D=china&status=&type=&order=update" to "Drachin",
-        "$mainUrl/series/?type=movie&order=latest" to "Movie",
-        "$mainUrl/series/?genre%5B%5D=varshow&order=update" to "Variety Show",
-        "$mainUrl/series/?status=&type=&order=update" to "Semua Series"
+        "$mainUrl/genres/drama-korea/" to "Drakor",
+        "$mainUrl/genres/chinese-drama/" to "Drachin",
+        "$mainUrl/type/movie/" to "Movie",
+        "$mainUrl/genres/varshow/" to "Variety Show",
+        "$mainUrl/series/" to "Semua Series"
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
@@ -46,31 +95,32 @@ class LayarAsia : MainAPI() {
         val url = if (page <= 1) {
             base
         } else {
-            if (base.contains("/series/")) {
-                if (base.contains("?")) {
-                    val parts = base.split("?", limit = 2)
-                    "${parts[0].trimEnd('/')}/page/$page/?${parts[1]}"
-                } else {
-                    "${base.trimEnd('/')}/page/$page/"
-                }
-            } else {
-                "${base.trimEnd('/')}/page/$page/"
-            }
+            "${base.trimEnd('/')}/page/$page/"
         }
 
-        val doc = app.get(url, headers = headers, interceptor = cfKiller).document
+        var doc = fetchDoc(url)
         var items = doc.select("article.bs, .listupd article, .film-item, article")
             .mapNotNull { toSearchResponse(it) }
             .distinctBy { it.url }
         // Seksi pertama (beranda) memuat sangat banyak kartu; batasi agar ringan.
+        // Jalur arsip movie bisa berbeda antar tema; coba bentuk query.
+        if (items.isEmpty() && base.contains("/type/movie")) {
+            doc = fetchDoc("$mainUrl/series/?type=movie&order=latest")
+            items = doc.select("article.bs, .listupd article, .film-item, article")
+                .mapNotNull { toSearchResponse(it) }
+                .distinctBy { it.url }
+        }
         if (base == "$mainUrl/") items = items.take(40)
+        if (items.isEmpty()) {
+            throw ErrorLoadingException("Katalog LayarAsia kosong dari server. Coba lagi sebentar lagi.")
+        }
         return newHomePageResponse(request.name, items)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
         val url = "$mainUrl/?s=$encoded"
-        val doc = app.get(url, headers = headers, interceptor = cfKiller).document
+        val doc = fetchDoc(url)
         return doc.select("article.bs, .listupd article, article")
             .mapNotNull { toSearchResponse(it) }
             .distinctBy { it.url }
@@ -119,7 +169,7 @@ class LayarAsia : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse {
-        var doc = app.get(url, headers = headers, interceptor = cfKiller).document
+        var doc = fetchDoc(url)
 
         // If the URL is an episode URL, look for the parent series link
         if (!url.contains("/series/")) {
@@ -131,7 +181,7 @@ class LayarAsia : MainAPI() {
             if (!seriesUrl.isNullOrBlank()) {
                 val fullSeriesUrl = fixUrl(seriesUrl)
                 try {
-                    val sDoc = app.get(fullSeriesUrl, headers = headers, interceptor = cfKiller).document
+                    val sDoc = fetchDoc(fullSeriesUrl)
                     if (sDoc.select(".eplister li a, .episodelst li a").isNotEmpty()) {
                         doc = sDoc
                     }
@@ -236,7 +286,7 @@ class LayarAsia : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val doc = app.get(data, headers = headers, interceptor = cfKiller).document
+        val doc = fetchDoc(data)
 
         val iframes = mutableListOf<String>()
 
@@ -312,15 +362,13 @@ class LayarAsia : MainAPI() {
             val code = Regex("""/e/([a-zA-Z0-9_-]+)""").find(embedUrl)?.groupValues?.getOrNull(1) ?: return false
             val apiUrl = "https://$domain/api/videos/$code/"
 
-            val resp = app.get(
+            val resp = fetchText(
                 apiUrl,
-                headers = mapOf(
-                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
+                mapOf(
                     "Referer" to embedUrl,
                     "Accept" to "application/json, text/plain, */*"
-                ),
-                interceptor = cfKiller
-            ).text.trim()
+                )
+            ).trim()
 
             val json = JSONObject(resp)
             val playback = json.optJSONObject("playback") ?: return false
@@ -411,15 +459,13 @@ class LayarAsia : MainAPI() {
             val domain = Regex("""https?://([^/]+)""").find(embedUrl)?.groupValues?.getOrNull(1) ?: return false
             val apiUrl = "https://$domain/api/v1/video?id=$hashId"
 
-            val hexResp = app.get(
+            val hexResp = fetchText(
                 apiUrl,
-                headers = mapOf(
-                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
+                mapOf(
                     "Referer" to "https://$domain/",
                     "Accept" to "application/json, text/plain, */*"
-                ),
-                interceptor = cfKiller
-            ).text.trim()
+                )
+            ).trim()
 
             if (hexResp.isBlank() || hexResp.length % 32 != 0) return false
 
@@ -485,14 +531,10 @@ class LayarAsia : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         return try {
-            val areq = app.get(
+            val areq = fetchText(
                 embedUrl,
-                headers = mapOf(
-                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-                    "Referer" to refererUrl
-                ),
-                interceptor = cfKiller
-            ).text
+                mapOf("Referer" to refererUrl)
+            )
 
             val enc = Regex("""const\s+datas\s*=\s*"([^"]*)"""").find(areq)?.groupValues?.getOrNull(1) ?: return false
 
