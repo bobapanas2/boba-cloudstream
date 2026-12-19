@@ -13,6 +13,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.app
+import com.lagradost.cloudstream3.mainPageOf
 import com.lagradost.cloudstream3.metaproviders.TmdbLink
 import com.lagradost.cloudstream3.metaproviders.TmdbProvider
 import com.lagradost.cloudstream3.utils.AppUtils.tryParseJson
@@ -55,6 +56,10 @@ class ArrowTV(private val appContext: Context) : TmdbProvider() {
     override val hasMainPage = true
     override val useMetaLoadResponse = true
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
+    // TmdbProvider menyediakan getMainPage (Popular/Top Movies/Series)
+    // tetapi tidak mendefinisikan mainPage; tanpa entri ini CloudStream
+    // tidak pernah memanggil getMainPage dan beranda tampil kosong.
+    override val mainPage = mainPageOf("" to "ArrowTV")
 
     override suspend fun loadLinks(
         data: String,

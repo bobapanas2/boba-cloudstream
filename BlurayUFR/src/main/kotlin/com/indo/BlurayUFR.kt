@@ -167,7 +167,8 @@ class BlurayUFR : MainAPI() {
 
         val isSeries = href.contains("/tv/") || href.contains("/eps/") ||
             element.selectFirst(".gmr-numbeps") != null ||
-            element.selectFirst("a[href*='tv-series']") != null ||
+            element.selectFirst("a[href*='/genre/tv-']") != null ||
+            Regex("(?i)season-\\d+|episode-\\d+").containsMatchIn(href) ||
             looksLikeSeriesTitle(rawTitle)
 
         return if (isSeries) {
@@ -290,7 +291,9 @@ class BlurayUFR : MainAPI() {
         val recommendations = doc.select("article.item, .gmr-related-post article")
             .mapNotNull { toSearchResponse(it) }
 
-        val episodeElements = doc.select(".gmr-listseries a[href*='/eps/']")
+        val episodeElements = doc.select(
+            ".gmr-listseries a[href*='/eps/'], .gmr-listseries a[href]"
+        ).distinctBy { it.attr("href") }
         // Tab restab gaya lama: label "Eps N" tanpa tautan episode.
         val restabTabs = doc.select(
             ".restab a, .restab li, [class*='restab'] a, [class*='restab'] li, " +
@@ -305,13 +308,23 @@ class BlurayUFR : MainAPI() {
             ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
         val titleEpisode = Regex("""(?i)\beps?(?:isode)?\s*(\d+)""").find(rawTitle)
             ?.groupValues?.getOrNull(1)?.toIntOrNull()
-        // Series gaya lama: judul Season/Eps, genre tv-series, tab restab.
+        // Deteksi series dari penanda halaman ini sendiri saja:
+        // post type TV (body single-tv), URL /tv/ atau /eps/, daftar
+        // episode, tab restab, judul Season/Eps, genre tv-* di blok
+        // moviedata. Tautan tv-series global tidak dipakai: sidebar
+        // dan rekomendasi membuatnya muncul juga di halaman film.
+        val bodyClass = doc.body()?.className().orEmpty()
         val isSeries = url.contains("/tv/") || url.contains("/eps/") ||
+            bodyClass.contains("single-tv") ||
             episodeElements.isNotEmpty() || restabTabs.isNotEmpty() ||
             restabShortcode.isNotEmpty() ||
             looksLikeSeriesTitle(rawTitle) ||
-            rawTags.any { it.contains("tv series", ignoreCase = true) } ||
-            doc.selectFirst("a[href*='tv-series']") != null
+            Regex("(?i)season-\\d+|episode-\\d+").containsMatchIn(url) ||
+            rawTags.any {
+                it.contains("tv series", ignoreCase = true) ||
+                    it.startsWith("TV ", ignoreCase = true)
+            } ||
+            doc.selectFirst(".gmr-moviedata a[href*='/genre/tv-']") != null
 
         val response = if (isSeries) {
             val episodes = episodeElements.mapIndexedNotNull { index, epEl ->
