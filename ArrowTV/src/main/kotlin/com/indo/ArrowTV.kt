@@ -97,7 +97,9 @@ class ArrowTV(private val appContext: Context) : TmdbProvider() {
             // WebView fallback would only burn its full timeout. Fail fast.
             if (direct == DirectResult.NotFound) {
                 Log.d(TAG, "punkflix 404, skipping webview fallback")
-                return@coroutineScope false
+                throw com.lagradost.cloudstream3.ErrorLoadingException(
+                    "Judul ini belum tersedia di ArrowTV."
+                )
             }
 
             // Last resort only: the old WebView playlist catch.
@@ -106,7 +108,9 @@ class ArrowTV(private val appContext: Context) : TmdbProvider() {
             } catch (e: Exception) {
                 Log.d(TAG, "webview failed: $e")
                 null
-            } ?: return@coroutineScope false
+            } ?: throw com.lagradost.cloudstream3.ErrorLoadingException(
+                "Tautan putar ArrowTV gagal diambil. Coba lagi atau ganti jaringan."
+            )
 
             fun header(name: String) = caught.headers.entries.firstOrNull { it.key.equals(name, true) }?.value
             val linkHeaders = mutableMapOf<String, String>()
@@ -189,7 +193,9 @@ class ArrowTV(private val appContext: Context) : TmdbProvider() {
             this.quality = quality
         })
 
-        val subs = root.optJSONArray("subtitles") ?: stream.optJSONArray("subtitles")
+        val subs = runCatching {
+            root.optJSONArray("subtitles") ?: stream.optJSONArray("subtitles")
+        }.getOrNull()
         if (subs != null) {
             for (i in 0 until subs.length()) {
                 val (lang, url) = when (val item = subs.opt(i)) {

@@ -450,6 +450,7 @@ class GfyMultimedx : MainAPI() {
 
         // foundStream only turns true when the callback really fires.
         var foundStream = false
+        var lastPlayError: String? = null
         val counting: (ExtractorLink) -> Unit = { link ->
             foundStream = true
             callback(link)
@@ -502,6 +503,10 @@ class GfyMultimedx : MainAPI() {
                         cookies = GfyAuth.sessionCookieMap(
                             com.lagradost.cloudstream3.CommonActivity.activity
                         ) + refresh.cookies
+                        continue
+                    }
+                    if (postResp.code !in 200..299) {
+                        lastPlayError = "server putar menjawab HTTP ${postResp.code}"
                         continue
                     }
                     val json = JSONObject(postResp.text)
@@ -573,8 +578,48 @@ class GfyMultimedx : MainAPI() {
                             }
                         }
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    lastPlayError = e.message
                 }
+            }
+        }
+
+        // 2b. Sumber langsung di markup (data-*/video/source) bila
+        // endpoint deferred tidak ada/berubah bentuk.
+        if (!foundStream) {
+            val directUrls = doc.select(
+                "video[src], video source[src], [data-source], [data-stream], " +
+                    "[data-video-src], [data-file]"
+            ).mapNotNull { el ->
+                listOf("src", "data-source", "data-stream", "data-video-src", "data-file")
+                    .firstNotNullOfOrNull { attr -> el.attr(attr).ifBlank { null } }
+                    ?.let { fixUrlNull(it) }
+            }.distinct()
+            for (directUrl in directUrls) {
+                val path = directUrl.substringBefore('?').lowercase()
+                when {
+                    path.endsWith(".m3u8") -> counting(
+                        newExtractorLink(
+                            this.name, this.name, directUrl,
+                            type = ExtractorLinkType.M3U8
+                        ) {
+                            this.referer = data
+                            this.headers = streamHeaders(reqHeaders)
+                        }
+                    )
+                    path.endsWith(".mp4") || path.endsWith(".mkv") ||
+                        path.endsWith(".webm") -> counting(
+                        newExtractorLink(
+                            this.name, this.name, directUrl,
+                            type = ExtractorLinkType.VIDEO
+                        ) {
+                            this.referer = data
+                            this.headers = streamHeaders(reqHeaders)
+                        }
+                    )
+                    else -> loadExtractor(directUrl, data, subtitleCallback, counting)
+                }
+                if (foundStream) break
             }
         }
 
@@ -594,7 +639,8 @@ class GfyMultimedx : MainAPI() {
 
         if (!foundStream) {
             throw ErrorLoadingException(
-                "Tautan putar GfyMultimedx tidak ditemukan dari situs. " +
+                "Tautan putar GfyMultimedx tidak ditemukan dari situs" +
+                    (lastPlayError?.let { " ($it)" } ?: "") + ". " +
                     "Bila baru login, coba buka ulang judulnya; bila sesi kedaluwarsa, " +
                     "login ulang lewat Extensions > GfyMultimedx > tombol pengaturan (⚙)."
             )
