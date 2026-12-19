@@ -32,7 +32,7 @@ class JuraganFilm : MainAPI() {
 
     private val headers
         get() = mapOf(
-            "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36",
+            "user-agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36",
             "Accept-Language" to "id-ID,id;q=0.9,en;q=0.8",
             "Referer" to "$mainUrl/"
         )
@@ -429,9 +429,11 @@ class JuraganFilm : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val doc = runCatching {
-            app.get(data, headers = headers, interceptor = cfKiller).document
-        }.getOrNull() ?: return false
+        val doc = try {
+            app.get(data, headers = headers, interceptor = cfKiller, timeout = 60L).document
+        } catch (e: Exception) {
+            throw ErrorLoadingException("Halaman Juragan Film gagal dimuat: ${e.message}")
+        }
 
         var found = false
         val counting: (ExtractorLink) -> Unit = { link ->
@@ -444,26 +446,41 @@ class JuraganFilm : MainAPI() {
             .filter { !it.contains("youtube.com") && !it.contains("youtu.be") }
             .distinct()
         if (embedUrls.isEmpty()) {
-            println("JuraganFilm loadLinks: tidak ada iframe pemutar di $data")
-            return false
+            throw ErrorLoadingException("Tidak ada pemutar di halaman Juragan Film ini.")
         }
 
         // Server icefile yang terbukti jalan diproses lebih dulu.
         val ordered = embedUrls.sortedBy { if (it.contains("icefile.web.id")) 0 else 1 }
+        var lastError: String? = null
         for (embedUrl in ordered) {
-            runCatching {
-                if (embedUrl.contains("icefile.web.id")) {
-                    loadIcefile(embedUrl, data, subtitleCallback, counting)
-                } else {
-                    loadExtractor(embedUrl, data, subtitleCallback, counting)
-                }
-            }.onFailure {
-                println("JuraganFilm loadLinks gagal untuk $embedUrl: ${it.message}")
+            // Cadangan host telanjang bila sub-domain www tertahan
+            // jaringan (terbukti menjawab rantai yang sama).
+            val attempts = if (embedUrl.contains("www.icefile.web.id")) {
+                listOf(embedUrl, embedUrl.replace("www.icefile.web.id", "icefile.web.id"))
+            } else {
+                listOf(embedUrl)
             }
+            for (attempt in attempts) {
+                if (found) break
+                runCatching {
+                    if (attempt.contains("icefile.web.id")) {
+                        loadIcefile(attempt, data, subtitleCallback, counting)
+                    } else {
+                        loadExtractor(attempt, data, subtitleCallback, counting)
+                    }
+                }.onFailure {
+                    lastError = it.message ?: it.javaClass.simpleName
+                }
+            }
+            if (found) break
         }
-        // Gagal jujur: false bila tidak ada satu pun link yang terkirim,
-        // bukan diam-diam kembali ke detail seolah berhasil.
-        return found
+        if (!found) {
+            throw ErrorLoadingException(
+                "Tautan putar Juragan Film gagal: ${lastError ?: "pemutar tidak menjawab"}. " +
+                    "Coba lagi atau ganti jaringan."
+            )
+        }
+        return true
     }
 
     private suspend fun loadIcefile(
@@ -473,17 +490,33 @@ class JuraganFilm : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ) {
         val uri = URI(embedUrl)
-        val host = uri.host ?: return
+        val host = uri.host ?: throw ErrorLoadingException("Alamat pemutar tidak valid.")
         val origin = "${uri.scheme}://$host"
-        val html = app.get(
+        // Request icefile juga lewat CloudflareKiller: sebelumnya hanya
+        // dua request ini yang tanpa killer, jadi tantangan Cloudflare
+        // ke host pemutar di jaringan perangkat mematikan semua judul
+        // diam-diam walau katalog/detail terbuka.
+        val embedResp = app.get(
             embedUrl,
-            headers = headers + ("Referer" to refererPage)
-        ).text
-        val config = extractPlayerConfig(html) ?: return
-        val sealed = config.optString("_s").ifBlank { return }
+            headers = headers + ("Referer" to refererPage),
+            interceptor = cfKiller,
+            timeout = 60L
+        )
+        val html = embedResp.text
+        if (embedResp.code !in 200..299 || !html.contains("var C=")) {
+            throw ErrorLoadingException(
+                "Pemutar Juragan Film tertahan (HTTP ${embedResp.code})."
+            )
+        }
+        val config = extractPlayerConfig(html)
+            ?: throw ErrorLoadingException("Konfigurasi pemutar tidak terbaca.")
+        val sealed = config.optString("_s")
+            .ifBlank { throw ErrorLoadingException("Sumber pemutar kosong.") }
         val salt = config.optString("guardSalt")
-        val payload = unsealSources(sealed, salt, host) ?: return
-        val sources = payload.optJSONArray("sources") ?: return
+        val payload = unsealSources(sealed, salt, host)
+            ?: throw ErrorLoadingException("Sumber pemutar gagal dibuka.")
+        val sources = payload.optJSONArray("sources")
+            ?: throw ErrorLoadingException("Daftar sumber pemutar kosong.")
         val pk = payload.optString("pk")
 
         // Minta token putar; tanpa token stream menjawab 403.
@@ -503,7 +536,7 @@ class JuraganFilm : MainAPI() {
             // Permintaan token harus tampak seperti fetch same-origin dari
             // halaman pemutar (Origin + Sec-Fetch-*); tanpa itu server
             // menjawab 403 dan stream tanpa token ikut 403.
-            val response = runCatching {
+            val tokenResp = runCatching {
                 app.post(
                     origin + tokenPath,
                     headers = headers + mapOf(
@@ -515,14 +548,20 @@ class JuraganFilm : MainAPI() {
                         "Sec-Fetch-Mode" to "cors",
                         "Sec-Fetch-Dest" to "empty"
                     ),
-                    json = JsonAsString(body)
-                ).text
-            }.onFailure {
-                println("JuraganFilm token icefile gagal: ${it.message}")
+                    json = JsonAsString(body),
+                    interceptor = cfKiller,
+                    timeout = 60L
+                )
             }.getOrNull()
-            if (response != null) {
+            if (tokenResp != null) {
+                if (tokenResp.code !in 200..299) {
+                    throw ErrorLoadingException(
+                        "Token putar ditolak pemutar (HTTP ${tokenResp.code})."
+                    )
+                }
                 playToken = runCatching {
-                    JSONObject(response).optJSONObject("data")?.optString("playToken").orEmpty()
+                    JSONObject(tokenResp.text).optJSONObject("data")
+                        ?.optString("playToken").orEmpty()
                 }.getOrDefault("")
             }
         }
@@ -546,8 +585,7 @@ class JuraganFilm : MainAPI() {
 
         if (challenge.isNotBlank() && playToken.isBlank()) {
             // Stream tanpa token menjawab 403; jangan kirim link mati.
-            println("JuraganFilm token icefile kosong untuk $embedUrl")
-            return
+            throw ErrorLoadingException("Token putar pemutar kosong.")
         }
         val parsed = mutableListOf<Triple<Int, Boolean, ExtractorLink>>()
         val seenStreams = mutableSetOf<String>()
@@ -580,16 +618,20 @@ class JuraganFilm : MainAPI() {
                     ) {
                         this.quality = quality
                         this.referer = embedUrl
-                        this.headers = mapOf("Referer" to embedUrl)
+                        this.headers = mapOf(
+                            "Referer" to embedUrl,
+                            "User-Agent" to (headers["user-agent"] ?: "")
+                        )
                     }
                 )
             )
         }
-        // Kualitas tertinggi dulu; sumber original didahulukan pada
-        // kualitas yang sama.
+        // Kualitas tertinggi dulu. Sumber original sering masih
+        // processing (202) walau encoded setara sudah sehat, jadi
+        // original ditaruh paling belakang pada kualitas yang sama.
         parsed.sortedWith(
             compareByDescending<Triple<Int, Boolean, ExtractorLink>> { it.first }
-                .thenByDescending { it.second }
+                .thenBy { it.second }
         ).forEach { callback(it.third) }
     }
 }
