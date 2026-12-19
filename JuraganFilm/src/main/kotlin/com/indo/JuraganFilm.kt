@@ -663,7 +663,7 @@ class JuraganFilm : MainAPI() {
         emitConfigSubtitles(config, origin, subtitleCallback)
     }
 
-    private fun emitConfigSubtitles(
+    private suspend fun emitConfigSubtitles(
         config: JSONObject,
         origin: String,
         subtitleCallback: (SubtitleFile) -> Unit
