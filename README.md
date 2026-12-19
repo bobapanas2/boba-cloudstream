@@ -19,6 +19,7 @@ https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/repo.json
 |---|---|---|
 | <img src="https://www.google.com/s2/favicons?domain=arrowtv.net&sz=16" width="16" height="16"> ArrowTV | arrowtv.net | ⚠️ Development |
 | <img src="https://www.google.com/s2/favicons?domain=blurayufr.site&sz=16" width="16" height="16"> BlurayUFR | blurayufr.site | ✅ Stable |
+| <img src="https://www.google.com/s2/favicons?domain=drakor.kita.mobi&sz=16" width="16" height="16"> DrakorKita | drakor.kita.mobi | ⚠️ Development |
 | <img src="https://www.google.com/s2/favicons?domain=gfymultimedx.online&sz=16" width="16" height="16"> GfyMultimedx | gfymultimedx.online | ⚠️ Login OTP email dari pengaturan plugin (⚙) |
 | <img src="https://www.google.com/s2/favicons?domain=z4.idlixku.com&sz=16" width="16" height="16"> Idlix | z4.idlixku.com | ⚠️ Development |
 | <img src="https://www.google.com/s2/favicons?domain=server-2.layar.asia&sz=16" width="16" height="16"> LayarAsia | server-2.layar.asia | ⚠️ Development |
