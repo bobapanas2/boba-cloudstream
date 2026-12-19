@@ -38,8 +38,10 @@ class GfyMultimedx : MainAPI() {
     private fun loginRequiredMessage(hadSession: Boolean): String {
         val ctx = com.lagradost.cloudstream3.CommonActivity.activity
         return if (hadSession) {
-            GfyAuth.clearSession(ctx)
-            "Sesi login GfyMultimedx sudah kedaluwarsa. Login ulang lewat " +
+            // Jangan hapus sesi/pending dari jalur detail: form
+            // verifikasi anti-bot bukan bukti sesi kedaluwarsa, dan
+            // menghapusnya membunuh kode OTP yang sedang ditunggu.
+            "Sesi login GfyMultimedx tertahan verifikasi situs. Login ulang lewat " +
                 "Extensions > GfyMultimedx > tombol pengaturan (⚙), lalu minta kode OTP baru."
         } else {
             "GfyMultimedx mewajibkan login kode OTP email untuk membuka film/episode. " +

@@ -55,6 +55,27 @@ object GfyAuth {
     private val cfKiller = CloudflareKiller()
     private val cfMutex = Mutex()
 
+    // Cookie anti-bot (cf_clearance dll.) hanya hidup di killer;
+    // ikutkan ke sesi tersimpan agar langkah berikutnya tidak mulai
+    // dari nol dan menabrak verifikasi lagi.
+    private fun killerCookies(): Map<String, String> =
+        cfKiller.savedCookies["gfymultimedx.online"] ?: emptyMap()
+
+    private fun mergedCookies(
+        vararg maps: Map<String, String>
+    ): MutableMap<String, String> {
+        val merged = killerCookies().toMutableMap()
+        maps.forEach { merged.putAll(it) }
+        return merged
+    }
+
+    // Hanya challenge tepi Cloudflare (403/503) yang membuktikan
+    // origin belum memproses permintaan. Form verifikasi situs pada
+    // respons 200 berarti permintaan SUDAH diproses; mengulang POST
+    // akan mengirim kode dua kali / kena jeda dan membuang sesi.
+    private fun isEdgeChallenge(resp: NiceResponse): Boolean =
+        resp.code in listOf(403, 503) && isChallenge(resp.text)
+
     private fun isChallenge(text: String): Boolean {
         val lower = text.lowercase()
         return lower.contains("just a moment") ||
@@ -74,7 +95,7 @@ object GfyAuth {
         } catch (_: Exception) {
             null
         }
-        if (plain != null && !isChallenge(plain.text)) return plain
+        if (plain != null && !isEdgeChallenge(plain)) return plain
         val solved = cfMutex.withLock {
             app.get(url, headers = reqHeaders, cookies = cookies, interceptor = cfKiller, timeout = 60L)
         }
@@ -93,10 +114,15 @@ object GfyAuth {
         val reqHeaders = headers + mapOf("Referer" to referer, "Origin" to MAIN_URL)
         val plain = try {
             app.post(url, headers = reqHeaders, cookies = cookies, data = data, timeout = 30L)
-        } catch (_: Exception) {
-            null
+        } catch (e: Exception) {
+            // POST mungkin sudah diproses server sebelum timeout;
+            // mengulang bisa mengirim kode dua kali. Lempar apa adanya.
+            throw IllegalStateException(
+                "Permintaan ke situs terputus (${e.message}). " +
+                    "Bila kode sudah masuk email, langsung masukkan kodenya."
+            )
         }
-        if (plain != null && !isChallenge(plain.text)) return plain
+        if (!isEdgeChallenge(plain)) return plain
         val solved = cfMutex.withLock {
             app.post(
                 url, headers = reqHeaders, cookies = cookies, data = data,
@@ -178,13 +204,19 @@ object GfyAuth {
             val page = getPage("$MAIN_URL/akun/masuk")
             val token = csrfToken(page.text)
                 ?: return Result.failure(IllegalStateException("Formulir login tidak ditemukan. Situs mungkin berubah."))
+            // Simpan sesi pending SEBELUM POST: kode yang terkirim
+            // tidak boleh kehilangan sesinya walau respons gagal.
+            prefs(context).edit()
+                .putString(KEY_PENDING_COOKIE, cookieString(mergedCookies(page.cookies)))
+                .putString(KEY_PENDING_EMAIL, email)
+                .apply()
             val resp = postForm(
                 "$MAIN_URL/akun/masuk",
                 data = mapOf("_token" to token, "email" to email),
-                cookies = page.cookies,
+                cookies = mergedCookies(page.cookies),
                 referer = "$MAIN_URL/akun/masuk"
             )
-            val merged = page.cookies.toMutableMap().apply { putAll(resp.cookies) }
+            val merged = mergedCookies(page.cookies, resp.cookies)
             when {
                 resp.url.contains("/akun/otp") -> {
                     prefs(context).edit()
@@ -195,10 +227,14 @@ object GfyAuth {
                 }
                 resp.text.contains("validation.email") ->
                     Result.failure(IllegalArgumentException("Alamat email tidak valid menurut situs."))
+                resp.code == 419 ->
+                    Result.failure(IllegalStateException("Sesi formulir kedaluwarsa (419). Tekan kirim kode sekali lagi."))
+                resp.code == 429 || resp.text.contains("terlalu sering", ignoreCase = true) ->
+                    Result.failure(IllegalStateException("Permintaan kode terlalu sering. Tunggu 60 detik; bila kode sebelumnya sudah masuk email, langsung masukkan kodenya."))
                 resp.document.select("form[data-traffic-verification]").isNotEmpty() ->
-                    Result.failure(IllegalStateException("Situs meminta verifikasi anti-bot. Coba lagi sebentar lagi."))
+                    Result.failure(IllegalStateException("Situs meminta verifikasi anti-bot. Bila kode sudah masuk email, langsung masukkan kodenya."))
                 else ->
-                    Result.failure(IllegalStateException("Kode OTP gagal dikirim. Coba lagi, jeda kirim ulang minimal 60 detik."))
+                    Result.failure(IllegalStateException("Kode OTP gagal dikirim (HTTP ${resp.code}). Bila kode sudah masuk email, langsung masukkan kodenya."))
             }
         } catch (e: Exception) {
             Result.failure(IllegalStateException("Gagal menghubungi situs: ${e.message ?: "jaringan bermasalah"}"))
@@ -219,18 +255,25 @@ object GfyAuth {
         return try {
             val page = getPage("$MAIN_URL/akun/otp", pending, "$MAIN_URL/akun/masuk")
             if (page.url.contains("/akun/masuk")) {
+                prefs(context).edit().remove(KEY_PENDING_COOKIE).apply()
                 return Result.failure(IllegalStateException("Sesi permintaan kode sudah kedaluwarsa. Minta kode baru."))
             }
             val token = csrfToken(page.text)
                 ?: return Result.failure(IllegalStateException("Formulir kode tidak ditemukan. Minta kode baru."))
-            val cookies = pending.toMutableMap().apply { putAll(page.cookies) }
+            val cookies = mergedCookies(pending, page.cookies)
             val resp = postForm(
                 "$MAIN_URL/akun/otp",
                 data = mapOf("_token" to token, "code" to code),
                 cookies = cookies,
                 referer = "$MAIN_URL/akun/otp"
             )
-            val merged = cookies.toMutableMap().apply { putAll(resp.cookies) }
+            val merged = mergedCookies(cookies, resp.cookies)
+            if (resp.code == 419) {
+                return Result.failure(IllegalStateException("Sesi verifikasi tidak nyambung (419). Tekan verifikasi sekali lagi; bila tetap gagal, minta kode baru."))
+            }
+            if (resp.code == 429) {
+                return Result.failure(IllegalStateException("Terlalu banyak percobaan (429). Tunggu sebentar lalu coba lagi."))
+            }
             if (resp.url.contains("/akun/otp")) {
                 return Result.failure(IllegalArgumentException("Kode salah, kedaluwarsa, atau batas percobaan habis. Minta kode baru bila perlu."))
             }
