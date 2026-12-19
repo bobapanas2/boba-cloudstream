@@ -19,7 +19,7 @@ https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/repo.json
 
 | Plugin | Situs | Status |
 |---|---|---|
-| <img src=".github/assets/icons/ArrowTV.png" width="20" height="20"> ArrowTV | [arrowtv.net](https://arrowtv.net) | ⚠️ Development |
+| <img src=".github/assets/icons/ArrowTV.png" width="20" height="20"> ArrowTV | [arrowtv.net](https://arrowtv.net) | ✅ Stable |
 | <img src=".github/assets/icons/BlurayUFR.png" width="20" height="20"> BlurayUFR | [blurayufr.site](https://blurayufr.site) | ✅ Stable |
 | <img src=".github/assets/icons/DrakorKita.png" width="20" height="20"> DrakorKita | [drakor.kita.mobi](https://drakor.kita.mobi) | ✅ Stable |
 | <img src=".github/assets/icons/GfyMultimedx.png" width="20" height="20"> GfyMultimedx | [gfymultimedx.online](https://gfymultimedx.online) | ⚠️ Login OTP email dari pengaturan plugin (⚙) |
@@ -29,8 +29,8 @@ https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/repo.json
 | <img src=".github/assets/icons/LayarAsia.png" width="20" height="20"> LayarAsia | [server-2.layar.asia](https://server-2.layar.asia) | ⚠️ Development |
 | <img src=".github/assets/icons/LK21.png" width="20" height="20"> LK21 | [tv1.nontondrama.vip](https://tv1.nontondrama.vip) / [tv13.lk21official.cc](https://tv13.lk21official.cc) | ⚠️ Development |
 | <img src=".github/assets/icons/MovieBox.png" width="20" height="20"> MovieBox | [themoviebox.org](https://themoviebox.org) | ✅ Stable |
-| <img src=".github/assets/icons/Ngefilm.png" width="20" height="20"> Ngefilm | [new39.ngefilm.site](https://new39.ngefilm.site) | ⚠️ Development |
-| <img src=".github/assets/icons/Oppadrama.png" width="20" height="20"> Oppadrama | [oppadrama.io](https://oppadrama.io) | ⚠️ Development |
+| <img src=".github/assets/icons/Ngefilm.png" width="20" height="20"> Ngefilm | [new39.ngefilm.site](https://new39.ngefilm.site) | ✅ Stable |
+| <img src=".github/assets/icons/Oppadrama.png" width="20" height="20"> Oppadrama | [oppadrama.io](https://oppadrama.io) | ✅ Stable |
 | <img src=".github/assets/icons/Pahe.png" width="20" height="20"> Pahe | [pahe.ink](https://pahe.ink) | ⚠️ Katalog saja (link putar di balik captcha) |
 | <img src=".github/assets/icons/PusatFilm.png" width="20" height="20"> PusatFilm | [new3.pusatfilm21info.com](https://new3.pusatfilm21info.com) | ✅ Stable |
 | <img src=".github/assets/icons/Rebahin.png" width="20" height="20"> Rebahin | [rebahin21.cloud](https://rebahin21.cloud) | ⚠️ Development (ditulis ulang ke Rebahin21; katalog apa adanya) |

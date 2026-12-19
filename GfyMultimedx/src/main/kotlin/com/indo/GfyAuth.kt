@@ -10,6 +10,10 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.lagradost.cloudstream3.app
+import com.lagradost.cloudstream3.network.CloudflareKiller
+import com.lagradost.nicehttp.NiceResponse
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -37,10 +41,73 @@ object GfyAuth {
     private const val KEY_PENDING_COOKIE = "gfy_pending_cookie"
     private const val KEY_PENDING_EMAIL = "gfy_pending_email"
 
+    // Tanpa User-Agent kustom: bila situs memasang verifikasi
+    // Cloudflare, cookie clearance WebView terikat UA perangkat.
     private val headers = mapOf(
-        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-        "Referer" to "$MAIN_URL/"
+        "Referer" to "$MAIN_URL/",
+        "Accept-Language" to "id-ID,id;q=0.9,en;q=0.8"
     )
+
+    // Jalur biasa dulu; bila tertahan verifikasi anti-bot/Cloudflare
+    // atau jaringan gagal, ulangi lewat CloudflareKiller yang
+    // diserialkan. Tanpa ini permintaan kode di sebagian jaringan
+    // langsung gagal menghubungi situs.
+    private val cfKiller = CloudflareKiller()
+    private val cfMutex = Mutex()
+
+    private fun isChallenge(text: String): Boolean {
+        val lower = text.lowercase()
+        return lower.contains("just a moment") ||
+            lower.contains("challenges.cloudflare.com") ||
+            lower.contains("cf-chl") ||
+            lower.contains("data-traffic-verification")
+    }
+
+    private suspend fun getPage(
+        url: String,
+        cookies: Map<String, String> = emptyMap(),
+        referer: String = "$MAIN_URL/"
+    ): NiceResponse {
+        val reqHeaders = headers + mapOf("Referer" to referer)
+        val plain = try {
+            app.get(url, headers = reqHeaders, cookies = cookies, timeout = 30L)
+        } catch (_: Exception) {
+            null
+        }
+        if (plain != null && !isChallenge(plain.text)) return plain
+        val solved = cfMutex.withLock {
+            app.get(url, headers = reqHeaders, cookies = cookies, interceptor = cfKiller, timeout = 60L)
+        }
+        if (isChallenge(solved.text)) {
+            throw IllegalStateException("Situs meminta verifikasi anti-bot. Coba lagi sebentar lagi.")
+        }
+        return solved
+    }
+
+    private suspend fun postForm(
+        url: String,
+        data: Map<String, String>,
+        cookies: Map<String, String>,
+        referer: String
+    ): NiceResponse {
+        val reqHeaders = headers + mapOf("Referer" to referer, "Origin" to MAIN_URL)
+        val plain = try {
+            app.post(url, headers = reqHeaders, cookies = cookies, data = data, timeout = 30L)
+        } catch (_: Exception) {
+            null
+        }
+        if (plain != null && !isChallenge(plain.text)) return plain
+        val solved = cfMutex.withLock {
+            app.post(
+                url, headers = reqHeaders, cookies = cookies, data = data,
+                interceptor = cfKiller, timeout = 60L
+            )
+        }
+        if (isChallenge(solved.text)) {
+            throw IllegalStateException("Situs meminta verifikasi anti-bot. Coba lagi sebentar lagi.")
+        }
+        return solved
+    }
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -108,14 +175,14 @@ object GfyAuth {
             return Result.failure(IllegalArgumentException("Alamat email tidak valid."))
         }
         return try {
-            val page = app.get("$MAIN_URL/akun/masuk", headers = headers)
+            val page = getPage("$MAIN_URL/akun/masuk")
             val token = csrfToken(page.text)
                 ?: return Result.failure(IllegalStateException("Formulir login tidak ditemukan. Situs mungkin berubah."))
-            val resp = app.post(
+            val resp = postForm(
                 "$MAIN_URL/akun/masuk",
-                headers = headers + mapOf("Referer" to "$MAIN_URL/akun/masuk"),
+                data = mapOf("_token" to token, "email" to email),
                 cookies = page.cookies,
-                data = mapOf("_token" to token, "email" to email)
+                referer = "$MAIN_URL/akun/masuk"
             )
             val merged = page.cookies.toMutableMap().apply { putAll(resp.cookies) }
             when {
@@ -150,33 +217,25 @@ object GfyAuth {
             return Result.failure(IllegalStateException("Minta kode OTP dulu dengan emailmu, baru masukkan kodenya."))
         }
         return try {
-            val page = app.get(
-                "$MAIN_URL/akun/otp",
-                headers = headers + mapOf("Referer" to "$MAIN_URL/akun/masuk"),
-                cookies = pending
-            )
+            val page = getPage("$MAIN_URL/akun/otp", pending, "$MAIN_URL/akun/masuk")
             if (page.url.contains("/akun/masuk")) {
                 return Result.failure(IllegalStateException("Sesi permintaan kode sudah kedaluwarsa. Minta kode baru."))
             }
             val token = csrfToken(page.text)
                 ?: return Result.failure(IllegalStateException("Formulir kode tidak ditemukan. Minta kode baru."))
             val cookies = pending.toMutableMap().apply { putAll(page.cookies) }
-            val resp = app.post(
+            val resp = postForm(
                 "$MAIN_URL/akun/otp",
-                headers = headers + mapOf("Referer" to "$MAIN_URL/akun/otp"),
+                data = mapOf("_token" to token, "code" to code),
                 cookies = cookies,
-                data = mapOf("_token" to token, "code" to code)
+                referer = "$MAIN_URL/akun/otp"
             )
             val merged = cookies.toMutableMap().apply { putAll(resp.cookies) }
             if (resp.url.contains("/akun/otp")) {
                 return Result.failure(IllegalArgumentException("Kode salah, kedaluwarsa, atau batas percobaan habis. Minta kode baru bila perlu."))
             }
             // Buktikan sesi benar-benar membuka halaman terproteksi.
-            val profile = app.get(
-                "$MAIN_URL/akun/profil",
-                headers = headers,
-                cookies = merged
-            )
+            val profile = getPage("$MAIN_URL/akun/profil", merged)
             if (profile.url.contains("/akun/masuk")) {
                 return Result.failure(IllegalStateException("Login belum diterima situs. Minta kode baru dan coba lagi."))
             }
@@ -198,15 +257,15 @@ object GfyAuth {
         val session = sessionCookieMap(context)
         try {
             if (session.isNotEmpty()) {
-                val profile = app.get("$MAIN_URL/akun/profil", headers = headers, cookies = session)
+                val profile = getPage("$MAIN_URL/akun/profil", session)
                 val token = csrfToken(profile.text)
                 if (token != null) {
                     val cookies = session.toMutableMap().apply { putAll(profile.cookies) }
-                    app.post(
+                    postForm(
                         "$MAIN_URL/akun/keluar",
-                        headers = headers + mapOf("Referer" to "$MAIN_URL/akun/profil"),
+                        data = mapOf("_token" to token),
                         cookies = cookies,
-                        data = mapOf("_token" to token)
+                        referer = "$MAIN_URL/akun/profil"
                     )
                 }
             }
