@@ -10,6 +10,7 @@ import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.nicehttp.JsonAsString
+import com.lagradost.nicehttp.NiceResponse
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -87,7 +88,7 @@ class JuraganFilm : MainAPI() {
     private suspend fun fetchRespStable(
         url: String,
         reqHeaders: Map<String, String>
-    ) {
+    ): NiceResponse {
         val plain = runCatching {
             app.get(url, headers = reqHeaders, timeout = 15L)
         }.getOrNull()
