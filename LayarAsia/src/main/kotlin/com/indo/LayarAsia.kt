@@ -13,7 +13,8 @@ import org.json.JSONObject
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.Jsoup
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.IvParameterSpec
@@ -57,6 +58,8 @@ class LayarAsia : MainAPI() {
     // sehingga beranda gelap/skeleton tidak pernah terisi di perangkat.
     // Timeout 60 detik memberi WebView waktu menyelesaikan challenge.
     private var resolvedMainUrl: String? = null
+    private val resolveMutex = Mutex()
+    private val killerMutex = Mutex()
 
     // Portal resmi layarasia.site tidak kena challenge dan menunjuk
     // host utama yang sedang aktif (server-2 saat ini). Ikuti petunjuk
@@ -64,8 +67,17 @@ class LayarAsia : MainAPI() {
     // plugin; kegagalan apa pun memakai host cadangan.
     private suspend fun ensureMainUrl(): String {
         resolvedMainUrl?.let { return it }
+        // Enam seksi beranda jalan paralel: tanpa kunci, semuanya
+        // mengambil portal bersamaan dan ikut menggantung di sana.
+        return resolveMutex.withLock {
+            resolvedMainUrl?.let { return@withLock it }
+            resolveMainUrlLocked()
+        }
+    }
+
+    private suspend fun resolveMainUrlLocked(): String {
         val found = runCatching {
-            val html = app.get("https://layarasia.site/", timeout = 15L).text
+            val html = app.get("https://layarasia.site/", timeout = 8L).text
             val hostPattern = Regex("""server-\d+\.layar\.asia""")
             fun hostIn(value: String?): String? =
                 value?.let { hostPattern.find(it)?.value }
@@ -103,27 +115,29 @@ class LayarAsia : MainAPI() {
         return url.replace(Regex("""https?://server-\d+\.layar\.asia"""), base)
     }
 
+    // Anggaran waktu total dijaga jauh di bawah batas 120 detik
+    // CloudStream: cookie manual 12 dtk, polos 8 dtk, killer sekali
+    // 30 dtk. Rantai lama (30+15+60+60) membuat beranda timeout
+    // 120000 ms persis seperti laporan perangkat, apalagi enam
+    // seksi beranda berjalan paralel.
     private suspend fun fetchResponse(
         url: String,
         reqHeaders: Map<String, String> = headers
     ): Pair<Int, String> {
+        val base = ensureMainUrl()
         val target = onMainHost(url)
-        if (hostOf(target) != hostOf(ensureMainUrl())) {
-            val res = app.get(target, headers = reqHeaders, timeout = 20L)
+        if (hostOf(target) != hostOf(base)) {
+            val res = app.get(target, headers = reqHeaders, timeout = 15L)
             return res.code to res.text
         }
-        // 1) Cookie verifikasi manual dari pengaturan plugin
-        //    (tools centang Cloudflare), dengan UA WebView yang sama
-        //    persis karena cf_clearance terikat UA + IP.
         val activity = com.lagradost.cloudstream3.CommonActivity.activity
-        // cf_clearance terikat host penerbitnya: cookie host lama
-        // (sebelum rotasi) jangan dipakai ke host aktif.
-        val manual = LayarAsiaVerify.saved(activity)?.takeIf {
-            hostOf(LayarAsiaVerify.savedHost(activity).orEmpty()) ==
-                hostOf(ensureMainUrl())
-        }
-        var manualDead = false
-        if (manual != null) {
+
+        suspend fun tryManual(): Pair<Int, String>? {
+            // cf_clearance terikat host penerbitnya: cookie host lama
+            // (sebelum rotasi) jangan dipakai ke host aktif.
+            val manual = LayarAsiaVerify.saved(activity)?.takeIf {
+                hostOf(LayarAsiaVerify.savedHost(activity).orEmpty()) == hostOf(base)
+            } ?: return null
             val res = runCatching {
                 app.get(
                     target,
@@ -131,48 +145,58 @@ class LayarAsia : MainAPI() {
                         "Cookie" to manual.first,
                         "User-Agent" to manual.second
                     ),
-                    timeout = 30L
+                    timeout = 12L
+                )
+            }.getOrNull() ?: return null
+            if (isChallenge(res.text)) return null
+            // Rolling refresh: cookie baru dari respons sukses
+            // digabung ke simpanan agar verifikasi awet.
+            LayarAsiaVerify.refreshFromCookies(activity, res.cookies, base)
+            return res.code to res.text
+        }
+
+        // 1) Cookie verifikasi manual (jalur terbukti v11), UA persis.
+        tryManual()?.let { return it }
+        val hadManual = LayarAsiaVerify.saved(activity) != null
+
+        // 2) Jalur polos singkat tanpa killer.
+        val plain = runCatching {
+            app.get(target, headers = reqHeaders, timeout = 8L)
+        }.getOrNull()
+        if (plain != null && !isChallenge(plain.text)) {
+            return plain.code to plain.text
+        }
+
+        // 3) Pulihkan diam-diam lewat killer, sekali saja dan
+        //    diserialkan: enam WebView killer paralel saling
+        //    menggantung. Seksi yang menunggu mencoba cookie
+        //    hasil panen killer lebih dulu sebelum ikut antre.
+        val recovered = killerMutex.withLock {
+            tryManual()?.let { return@withLock it }
+            val res = runCatching {
+                app.get(
+                    target, headers = reqHeaders, interceptor = cfKiller, timeout = 30L
                 )
             }.getOrNull()
-            if (res != null && !isChallenge(res.text)) return res.code to res.text
-            // Cookie manual mati (kedaluwarsa/IP berubah) tidak boleh
-            // memblokir jalur lain: coba polos singkat, lalu lanjut
-            // ke killer di bawah; arahan centang ulang hanya bila
-            // semua jalur gagal.
-            val plainRetry = runCatching {
-                app.get(target, headers = reqHeaders, timeout = 15L)
-            }.getOrNull()
-            if (plainRetry != null && !isChallenge(plainRetry.text)) {
-                return plainRetry.code to plainRetry.text
+            if (res != null && !isChallenge(res.text)) {
+                // Panen cookie WebView killer ke simpanan manual
+                // agar seksi/request berikutnya tidak perlu killer lagi.
+                LayarAsiaVerify.harvestWebViewCookies(activity, base)
+                LayarAsiaVerify.refreshFromCookies(activity, res.cookies, base)
+                res.code to res.text
+            } else {
+                null
             }
-            manualDead = true
         }
-        // 2) Jalur polos tanpa killer (pola repo ekstensi lain yang
-        //    masih mencantumkan LayarAsia): di jaringan Indonesia
-        //    request biasa sering lolos tanpa challenge sama sekali,
-        //    sedangkan WebView killer bisa macet di challenge.
-        //    Dilewati bila polos singkat di atas sudah dicoba.
-        if (!manualDead) {
-            val plain = runCatching {
-                app.get(target, headers = reqHeaders, timeout = 30L)
-            }.getOrNull()
-            if (plain != null && !isChallenge(plain.text)) return plain.code to plain.text
-        }
-        // 3) Terakhir jalur otomatis CloudflareKiller.
-        var last: Pair<Int, String>? = null
-        for (attempt in 1..2) {
-            val res = app.get(
-                target, headers = reqHeaders, interceptor = cfKiller, timeout = 60L
-            )
-            last = res.code to res.text
-            if (!isChallenge(last.second)) return last
-            if (attempt < 2) delay(2_000L)
-        }
+        if (recovered != null) return recovered
+
         throw ErrorLoadingException(
-            if (manualDead) {
-                "Verifikasi Cloudflare LayarAsia kedaluwarsa atau jaringan berubah. " +
+            if (hadManual) {
+                "Verifikasi Cloudflare LayarAsia tidak diterima lagi " +
+                    "(cookie baru pun bisa ditolak bila jaringan/IP berubah). " +
                     "Centang ulang sekali di Extensions > LayarAsia > tombol " +
-                    "pengaturan (\u2699) > Centang verifikasi Cloudflare, lalu buka lagi."
+                    "pengaturan (\u2699) > Centang verifikasi Cloudflare, " +
+                    "simpan, lalu buka lagi."
             } else {
                 "LayarAsia masih tertahan verifikasi Cloudflare. " +
                     "Buka Extensions > LayarAsia > tombol pengaturan (\u2699), " +

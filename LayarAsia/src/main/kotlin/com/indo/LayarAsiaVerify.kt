@@ -46,6 +46,77 @@ object LayarAsiaVerify {
         }
     }
 
+    /**
+     * Simpan SELURUH cookie host + UA persis. Simpanan di
+     * SharedPreferences aplikasi: tidak terhapus saat plugin
+     * diperbarui dan tidak dihapus saat request gagal sesaat.
+     */
+    fun save(context: Context?, cookies: String, ua: String, host: String) {
+        if (context == null || cookies.isBlank() || ua.isBlank()) return
+        try {
+            prefs(context).edit()
+                .putString(KEY_COOKIE, cookies)
+                .putString(KEY_UA, ua)
+                .putLong(KEY_TIME, System.currentTimeMillis())
+                .putString(KEY_HOST, host)
+                .apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Rolling refresh: gabung cookie respons sukses ke
+     * simpanan (per nama cookie), UA dan host dipertahankan.
+     * cf_clearance yang diperbarui Cloudflare ikut tersimpan
+     * sehingga verifikasi awet selama IP+UA tidak berubah.
+     */
+    fun refreshFromCookies(
+        context: Context?,
+        cookies: Map<String, String>,
+        host: String
+    ) {
+        if (context == null || cookies.isEmpty()) return
+        val current = saved(context) ?: return
+        if (hostOf(savedHost(context).orEmpty()) != hostOf(host)) return
+        val merged = LinkedHashMap<String, String>()
+        for (pair in current.first.split(";")) {
+            val name = pair.substringBefore("=").trim()
+            if (name.isNotBlank() && pair.contains("=")) merged[name] = pair.trim()
+        }
+        var changed = false
+        for ((name, value) in cookies) {
+            if (name.isBlank()) continue
+            if (value.isBlank()) {
+                if (merged.remove(name) != null) changed = true
+            } else if (merged[name] != "$name=$value") {
+                merged[name] = "$name=$value"
+                changed = true
+            }
+        }
+        if (changed && merged.containsKey("cf_clearance")) {
+            save(context, merged.values.joinToString("; "), current.second, host)
+        }
+    }
+
+    /**
+     * Panen cookie WebView (sesudah killer berhasil) ke simpanan
+     * manual dengan UA WebView bawaan perangkat.
+     */
+    fun harvestWebViewCookies(context: Context?, host: String) {
+        if (context == null) return
+        try {
+            val cookies = CookieManager.getInstance().getCookie(host)
+            if (!cookies.isNullOrBlank() && cookies.contains("cf_clearance")) {
+                save(context, cookies, WebSettings.getDefaultUserAgent(context), host)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun hostOf(url: String): String =
+        Regex("""https?://([^/]+)""").find(url)?.groupValues?.getOrNull(1)
+            ?.lowercase().orEmpty()
+
     /** Host tempat cookie verifikasi diterbitkan, bila tercatat. */
     fun savedHost(context: Context?): String? {
         if (context == null) return null
@@ -141,14 +212,17 @@ object LayarAsiaVerify {
             .setTitle("Selesaikan verifikasi, tunggu katalog muncul")
             .setView(webView)
             .setPositiveButton("Simpan verifikasi") { _, _ ->
-                val cookies = CookieManager.getInstance().getCookie(mainUrl)
+                // Seluruh cookie host akhir WebView (sesudah redirect
+                // verifikasi), bukan cf_clearance saja.
+                val finalUrl = webView.url?.ifBlank { null } ?: mainUrl
+                val cookies = CookieManager.getInstance().getCookie(finalUrl)
+                    ?.takeIf { it.contains("cf_clearance") }
+                    ?: CookieManager.getInstance().getCookie(mainUrl)
                 if (!cookies.isNullOrBlank() && cookies.contains("cf_clearance")) {
-                    prefs(context).edit()
-                        .putString(KEY_COOKIE, cookies)
-                        .putString(KEY_UA, ua)
-                        .putLong(KEY_TIME, System.currentTimeMillis())
-                        .putString(KEY_HOST, mainUrl)
-                        .apply()
+                    val origin = Regex("""https?://[^/]+""").find(finalUrl)?.value
+                        ?: mainUrl
+                    save(context, cookies, ua, origin)
+                    CookieManager.getInstance().flush()
                     Toast.makeText(
                         context,
                         "Verifikasi tersimpan. Buka lagi LayarAsia.",
