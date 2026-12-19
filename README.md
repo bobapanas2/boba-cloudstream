@@ -51,7 +51,6 @@
 | <img src=".github/assets/icons/MovieBox.png" width="20" height="20"> MovieBox | [themoviebox.org](https://themoviebox.org) | ✅ Stable |
 | <img src=".github/assets/icons/Ngefilm.png" width="20" height="20"> Ngefilm | [new39.ngefilm.site](https://new39.ngefilm.site) | ✅ Stable |
 | <img src=".github/assets/icons/Oppadrama.png" width="20" height="20"> Oppadrama | [oppadrama.io](https://oppadrama.io) | ✅ Stable |
-| <img src=".github/assets/icons/Pahe.png" width="20" height="20"> Pahe | [pahe.ink](https://pahe.ink) | ⚠️ Katalog saja (link putar di balik captcha) |
 | <img src=".github/assets/icons/PusatFilm.png" width="20" height="20"> PusatFilm | [new3.pusatfilm21info.com](https://new3.pusatfilm21info.com) | ✅ Stable |
 | <img src=".github/assets/icons/Rebahin.png" width="20" height="20"> Rebahin | [rebahin21.cloud](https://rebahin21.cloud) | ⚠️ Development (ditulis ulang ke Rebahin21; katalog apa adanya) |
 
