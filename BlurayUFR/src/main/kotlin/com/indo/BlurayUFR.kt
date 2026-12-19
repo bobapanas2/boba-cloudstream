@@ -9,7 +9,9 @@ import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.nicehttp.JsonAsString
 import org.json.JSONArray
 import org.json.JSONObject
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import kotlinx.coroutines.delay
 
 class BlurayUFR : MainAPI() {
     override var mainUrl = "https://blurayufr.site"
@@ -31,6 +33,27 @@ class BlurayUFR : MainAPI() {
         "$mainUrl/tv" to "TV Series"
     )
 
+    /**
+     * Fetches a page, riding out the occasional "One moment, please..."
+     * interstitial: wait, then retry once carrying any cookies it set.
+     * Returns null on an explicit 404 (pagination past the end) so
+     * callers can answer empty instead of throwing.
+     */
+    private suspend fun fetchDoc(url: String): Document? {
+        var resp = app.get(url, headers = headers)
+        if (resp.code == 404) return null
+        if (isInterstitial(resp.text)) {
+            delay(3500)
+            resp = app.get(url, headers = headers, cookies = resp.cookies)
+            if (resp.code == 404) return null
+        }
+        return resp.document
+    }
+
+    private fun isInterstitial(html: String): Boolean =
+        html.contains("One moment, please", ignoreCase = true) &&
+            !html.contains("entry-title", ignoreCase = true)
+
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val base = request.data.trimEnd('/')
         val url = if (page <= 1) {
@@ -39,16 +62,25 @@ class BlurayUFR : MainAPI() {
             "$base/page/$page/"
         }
 
-        val doc = app.get(url, headers = headers).document
-        val items = doc.select("article.item-infinite, article.item").mapNotNull { toSearchResponse(it) }
-        return newHomePageResponse(request.name, items)
+        val doc = fetchDoc(url)
+            ?: return newHomePageResponse(request.name, emptyList(), hasNext = false)
+        val items = doc.select("article.item-infinite, article.item")
+            .mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
+        val hasNextLink = doc.selectFirst(
+            "a.next.page-numbers, a[rel='next'], .pagination a[href*='/page/${page + 1}'], " +
+                ".nav-links a[href*='/page/${page + 1}']"
+        ) != null
+        val hasPagination = doc.selectFirst(".pagination, .nav-links, .page-numbers") != null
+        val hasNext = items.isNotEmpty() && (hasNextLink || !hasPagination)
+        return newHomePageResponse(request.name, items, hasNext = hasNext)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
         val url = "$mainUrl/?s=$encoded"
-        val doc = app.get(url, headers = headers).document
-        return doc.select("article.item-infinite, article.item").mapNotNull { toSearchResponse(it) }
+        val doc = fetchDoc(url) ?: return emptyList()
+        return doc.select("article.item-infinite, article.item")
+            .mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
     }
 
     private fun cleanPoster(url: String?): String? {
@@ -56,8 +88,36 @@ class BlurayUFR : MainAPI() {
         return url.replace(Regex("""-\d+x\d+(?=\.(?:jpg|jpeg|png|webp))""", RegexOption.IGNORE_CASE), "")
     }
 
+    private fun isPlaceholderPoster(url: String?): Boolean {
+        if (url.isNullOrBlank()) return true
+        val low = url.lowercase()
+        return low.startsWith("data:") || low.contains("placeholder") ||
+            low.contains("lazy") || low.contains("spinner") ||
+            low.contains("loading") || low.contains("1x1") ||
+            low.contains("blank.") || low.contains("no-image") ||
+            low.contains("noimage")
+    }
+
+    /** Real poster URL: lazy-load attributes win over a placeholder src. */
+    private fun posterOf(img: Element?): String? {
+        if (img == null) return null
+        val candidates = listOf(
+            img.attr("data-src"), img.attr("data-lazy-src"),
+            img.attr("data-original"),
+            img.attr("srcset").substringBefore(',').trim().substringBefore(' '),
+            img.attr("data-srcset").substringBefore(',').trim().substringBefore(' '),
+            img.attr("src")
+        )
+        val picked = candidates.firstOrNull { it.isNotBlank() && !isPlaceholderPoster(it) }
+            ?: return null
+        return cleanPoster(fixUrlNull(picked))
+    }
+
     private fun cleanTitle(rawTitle: String): String {
-        return rawTitle
+        // "Season N" is part of the identity of a series page; remember it
+        // and put it back if a suffix strip below would swallow it.
+        val seasonLabel = Regex("""(?i)\bseason\s*\d+\b""").find(rawTitle)?.value
+        val cleaned = rawTitle
             .replace(Regex("""^Permalink to:\s*""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\[Add Episode\s*\d+\]""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s*Sub(?:title)?\s*Indo(?:nesia)?.*$""", RegexOption.IGNORE_CASE), "")
@@ -71,6 +131,14 @@ class BlurayUFR : MainAPI() {
             .replace(Regex("""\s+"""), " ")
             .trim(' ', '-', ':', '|')
             .trim()
+        return if (seasonLabel != null &&
+            !cleaned.contains(seasonLabel, ignoreCase = true) &&
+            cleaned.isNotBlank()
+        ) {
+            "$cleaned $seasonLabel"
+        } else {
+            cleaned
+        }
     }
 
     private fun looksLikeSeriesTitle(rawTitle: String): Boolean =
@@ -87,10 +155,7 @@ class BlurayUFR : MainAPI() {
         val title = cleanTitle(rawTitle)
         if (title.isBlank()) return null
 
-        val poster = element.selectFirst(".content-thumbnail img, img")?.let { img ->
-            val src = img.attr("src").ifBlank { img.attr("data-src") }
-            cleanPoster(fixUrlNull(src))
-        }
+        val poster = posterOf(element.selectFirst(".content-thumbnail img, img"))
 
         val score = element.selectFirst(".gmr-rating-item")?.text()?.trim()?.toDoubleOrNull()
         // Tahun dari judul mentah; judul tampil sudah dibersihkan.
@@ -121,14 +186,15 @@ class BlurayUFR : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse {
-        val doc = app.get(url, headers = headers).document
+        val doc = fetchDoc(url.substringBefore('#'))
+            ?: throw ErrorLoadingException("Halaman tidak ditemukan di BlurayUFR")
 
         val rawTitle = doc.selectFirst("h1.entry-title, h1")?.text()?.trim() ?: "BlurayUFR"
         val title = cleanTitle(rawTitle)
 
-        val poster = doc.selectFirst("figure.pull-left img, .gmr-movie-data img")?.let { img ->
-            cleanPoster(fixUrlNull(img.attr("src").ifBlank { img.attr("data-src") }))
-        } ?: doc.selectFirst("meta[property='og:image']")?.attr("content")?.let { cleanPoster(it) }
+        val poster = posterOf(doc.selectFirst("figure.pull-left img, .gmr-movie-data img"))
+            ?: doc.selectFirst("meta[property='og:image']")?.attr("content")
+                ?.takeIf { !isPlaceholderPoster(it) }?.let { cleanPoster(fixUrlNull(it)) }
 
         // Saring paragraf shortcode/JS yang bocor ke sinopsis.
         val plot = doc.select(".entry-content p")
@@ -146,18 +212,29 @@ class BlurayUFR : MainAPI() {
 
         val score = doc.selectFirst("[itemprop='ratingValue']")?.text()?.trim()?.toDoubleOrNull()
 
-        // Tahun dari tautan /year/ didahulukan: elemen time bisa berisi
-        // tanggal posting (Tulsa King 2022 terbaca 2026). Tahun salah
-        // membuat pencocokan TMDB menempel film lain.
-        val year = doc.selectFirst(".gmr-moviedata a[href*='/year/'], a[href*='/year/']")
-            ?.let { a ->
+        // Tahun: (yyyy) di judul dulu, lalu teks "Year:" di blok
+        // moviedata, lalu tautan /year/ DI DALAM moviedata saja.
+        // Tautan /year/ global kena sidebar (tahun selalu 1994) dan
+        // elemen time bisa berisi tanggal posting. Tahun salah membuat
+        // pencocokan TMDB menempel film lain.
+        fun validYear(y: Int?) = y?.takeIf { it in 1900..2035 }
+        val year = validYear(
+            Regex("""\((\d{4})\)""").find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        ) ?: validYear(
+            doc.select(".gmr-moviedata").map { it.text() }.firstNotNullOfOrNull { text ->
+                Regex("""(?i)\b(?:year|tahun)\s*:\s*(\d{4})""").find(text)
+                    ?.groupValues?.getOrNull(1)?.toIntOrNull()
+            }
+        ) ?: validYear(
+            doc.selectFirst(".gmr-moviedata a[href*='/year/']")?.let { a ->
                 Regex("""(\d{4})""").find(a.attr("href"))?.groupValues?.getOrNull(1)?.toIntOrNull()
                     ?: Regex("""(\d{4})""").find(a.text())?.groupValues?.getOrNull(1)?.toIntOrNull()
             }
-            ?: Regex("""\((\d{4})\)""").find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            ?: doc.selectFirst(".gmr-moviedata time")?.text()?.let {
+        ) ?: validYear(
+            doc.selectFirst(".gmr-moviedata time")?.text()?.let {
                 Regex("""(\d{4})""").find(it)?.groupValues?.getOrNull(1)?.toIntOrNull()
             }
+        )
 
         val rawTags = doc.select(".gmr-moviedata a[href*='/genre/']")
             .map { it.text().trim() }
@@ -188,13 +265,24 @@ class BlurayUFR : MainAPI() {
             directorNames.filter { it !in castNames }
                 .map { ActorData(actor = Actor(it, null), roleString = "Sutradara") })
 
-        val trailer = doc.selectFirst("a.gmr-trailer-popup[href], a[href*='youtube.com/watch']")
-            ?.attr("href")?.ifBlank { null }
-            ?: doc.selectFirst("iframe[src*='youtube.com/embed/'], iframe[src*='youtube-nocookie.com/embed/']")
-                ?.attr("src")?.let { src ->
-                    Regex("""embed/([A-Za-z0-9_-]{6,})""").find(src)?.groupValues?.getOrNull(1)
-                        ?.let { "https://www.youtube.com/watch?v=$it" }
-                }
+        // Trailer: iframe YouTube di artikel dulu; popup trailer hanya
+        // dari area artikel/moviedata, bukan sidebar (trailer film lain).
+        fun inSidebar(el: Element): Boolean = el.parents().any { parent ->
+            parent.tagName() == "aside" ||
+                parent.className().contains("sidebar", ignoreCase = true) ||
+                parent.className().contains("widget", ignoreCase = true) ||
+                parent.id().contains("sidebar", ignoreCase = true)
+        }
+        val trailer = doc.select(
+            "article iframe[src*='youtube.com/embed/'], article iframe[src*='youtube-nocookie.com/embed/'], " +
+                ".entry-content iframe[src*='youtube.com/embed/'], .entry-content iframe[src*='youtube-nocookie.com/embed/']"
+        ).firstOrNull { !inSidebar(it) }?.attr("src")?.let { src ->
+            Regex("""embed/([A-Za-z0-9_-]{6,})""").find(src)?.groupValues?.getOrNull(1)
+                ?.let { "https://www.youtube.com/watch?v=$it" }
+        } ?: doc.select(
+            "article a.gmr-trailer-popup[href], .entry-content a.gmr-trailer-popup[href], " +
+                ".gmr-moviedata a.gmr-trailer-popup[href]"
+        ).firstOrNull { !inSidebar(it) }?.attr("href")?.ifBlank { null }
 
         val recommendations = doc.select("article.item, .gmr-related-post article")
             .mapNotNull { toSearchResponse(it) }
@@ -207,6 +295,9 @@ class BlurayUFR : MainAPI() {
         ).map { it.text().trim() }
             .filter { Regex("""(?i)\beps?(?:isode)?\s*\d+""").containsMatchIn(it) }
             .distinct()
+        // Shortcode gaya lama di HTML mentah:
+        // [restab title="Eps 1"]...iframe...[/restab] per episode.
+        val restabShortcode = parseRestabShortcode(doc.html())
         val titleSeason = Regex("""(?i)season\s*(\d+)""").find(rawTitle)
             ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
         val titleEpisode = Regex("""(?i)\beps?(?:isode)?\s*(\d+)""").find(rawTitle)
@@ -214,6 +305,7 @@ class BlurayUFR : MainAPI() {
         // Series gaya lama: judul Season/Eps, genre tv-series, tab restab.
         val isSeries = url.contains("/tv/") || url.contains("/eps/") ||
             episodeElements.isNotEmpty() || restabTabs.isNotEmpty() ||
+            restabShortcode.isNotEmpty() ||
             looksLikeSeriesTitle(rawTitle) ||
             rawTags.any { it.contains("tv series", ignoreCase = true) } ||
             doc.selectFirst("a[href*='tv-series']") != null
@@ -244,16 +336,35 @@ class BlurayUFR : MainAPI() {
                     this.episode = epNum
                 }
             }.ifEmpty {
-                if (restabTabs.isNotEmpty()) {
-                    // Tiap tab memutar dari halaman yang sama; loadLinks
-                    // mengumpulkan semua iframe di halaman ini.
+                if (restabShortcode.isNotEmpty()) {
+                    // Satu episode per tab shortcode; fragment #eps=N
+                    // membuat loadLinks hanya mengambil iframe tab itu,
+                    // bukan semua embed tercampur.
+                    restabShortcode.map { (epNum, _) ->
+                        newEpisode(url.substringBefore('#') + "#eps=$epNum") {
+                            this.name = "Episode $epNum"
+                            this.season = titleSeason
+                            this.episode = epNum
+                        }
+                    }
+                } else if (restabTabs.isNotEmpty()) {
                     restabTabs.mapIndexed { index, label ->
                         val epNum = Regex("""(?i)eps?(?:isode)?\s*(\d+)""").find(label)
                             ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: (index + 1)
-                        newEpisode(url) {
+                        newEpisode(url.substringBefore('#') + "#eps=$epNum") {
                             this.name = cleanTitle(label).ifBlank { "Episode $epNum" }
                             this.season = titleSeason
                             this.episode = epNum
+                        }
+                    }
+                } else if (sameHostEmbeds(doc).size >= 3) {
+                    // Tanpa label apa pun: episode sebanyak embed se-host
+                    // berurutan, masing-masing hanya memutar embed-nya.
+                    sameHostEmbeds(doc).mapIndexed { index, _ ->
+                        newEpisode(url.substringBefore('#') + "#embed=${index + 1}") {
+                            this.name = "Episode ${index + 1}"
+                            this.season = titleSeason
+                            this.episode = index + 1
                         }
                     }
                 } else {
@@ -298,6 +409,46 @@ class BlurayUFR : MainAPI() {
         // Backdrop diisi TmdbHelper bila cocok ketat.
         TmdbHelper.enrich(response, !isSeries)
         return response
+    }
+
+    /** [restab title="Eps N"]...[/restab] -> episode number to embed URLs. */
+    private fun parseRestabShortcode(html: String): List<Pair<Int, List<String>>> {
+        val pattern = Regex(
+            """\[restab[^\]]*title\s*=\s*["']([^"']*)["'][^\]]*\](.*?)\[/restab\]""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        val byEpisode = linkedMapOf<Int, MutableList<String>>()
+        for (match in pattern.findAll(html)) {
+            val epNum = Regex("""(?i)eps?(?:isode)?\s*(\d+)""").find(match.groupValues[1])
+                ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: continue
+            val embeds = Regex("""(?:src|data-src)\s*=\s*["']([^"']+)["']""")
+                .findAll(match.groupValues[2])
+                .mapNotNull { fixUrlNull(it.groupValues[1]) }
+                .filter {
+                    it.startsWith("http") &&
+                        !it.contains("youtube.com") && !it.contains("youtu.be")
+                }
+                .toList()
+            if (embeds.isNotEmpty()) {
+                byEpisode.getOrPut(epNum) { mutableListOf() }.addAll(embeds)
+            }
+        }
+        return byEpisode.entries.sortedBy { it.key }
+            .map { it.key to it.value.distinct() }
+    }
+
+    /** Non-YouTube embeds of the most repeated host, in page order. */
+    private fun sameHostEmbeds(doc: Document): List<String> {
+        val embeds = doc.select("iframe[src], iframe[data-src]").mapNotNull { iframe ->
+            val src = iframe.attr("src").ifBlank { iframe.attr("data-src") }
+            fixUrlNull(src)?.takeIf {
+                it.startsWith("http") &&
+                    !it.contains("youtube.com") && !it.contains("youtu.be") &&
+                    !it.contains("embedwish.com/e/#") && !it.contains("/e/#.html")
+            }
+        }.distinct()
+        return embeds.groupBy { java.net.URI(it).host ?: "" }
+            .maxByOrNull { it.value.size }?.value.orEmpty()
     }
 
     private fun parseDuration(text: String?): Int? {
@@ -490,7 +641,12 @@ class BlurayUFR : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val doc = app.get(data, headers = headers).document
+        val pageUrl = data.substringBefore('#')
+        val wantedEpisode = Regex("""#eps=(\d+)""").find(data)
+            ?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val wantedEmbed = Regex("""#embed=(\d+)""").find(data)
+            ?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val doc = fetchDoc(pageUrl) ?: return false
 
         // Semua iframe kecuali YouTube (trailer) dan placeholder
         // embedwish kosong; dedupe lewat set.
@@ -507,17 +663,30 @@ class BlurayUFR : MainAPI() {
             }
         }
 
-        collectIframes(doc)
+        // Episode gaya lama: hanya embed episode itu, bukan semua tab.
+        val scopedEmbeds: List<String>? = when {
+            wantedEpisode != null -> parseRestabShortcode(doc.html())
+                .firstOrNull { it.first == wantedEpisode }?.second
+                ?: sameHostEmbeds(doc).getOrNull(wantedEpisode - 1)?.let { listOf(it) }
+            wantedEmbed != null -> sameHostEmbeds(doc)
+                .getOrNull(wantedEmbed - 1)?.let { listOf(it) }
+            else -> null
+        }
+        if (scopedEmbeds != null) {
+            iframeUrls.addAll(scopedEmbeds)
+        } else {
+            collectIframes(doc)
 
-        val tabLinks = doc.select(".muvipro-player-tabs a[href*='player=']")
-            .mapNotNull { fixUrlNull(it.attr("href")) }
-            .distinct()
+            val tabLinks = doc.select(".muvipro-player-tabs a[href*='player=']")
+                .mapNotNull { fixUrlNull(it.attr("href")) }
+                .distinct()
 
-        for (tabUrl in tabLinks) {
-            if (tabUrl == data) continue
-            try {
-                collectIframes(app.get(tabUrl, headers = headers).document)
-            } catch (_: Exception) {
+            for (tabUrl in tabLinks) {
+                if (tabUrl == pageUrl) continue
+                try {
+                    fetchDoc(tabUrl)?.let { collectIframes(it) }
+                } catch (_: Exception) {
+                }
             }
         }
 
@@ -531,10 +700,10 @@ class BlurayUFR : MainAPI() {
             if (embedUrl.contains("abyssplayer") || embedUrl.contains("hydrax") ||
                 embedUrl.contains("abysscdn") || embedUrl.contains("superplayer.my.id")
             ) {
-                extractAbyss(embedUrl, data, subtitleCallback, counting)
+                extractAbyss(embedUrl, pageUrl, subtitleCallback, counting)
             } else {
                 // boosterx, embedwish, dan host lain lewat extractor bawaan.
-                loadExtractor(embedUrl, data, subtitleCallback, counting)
+                loadExtractor(embedUrl, pageUrl, subtitleCallback, counting)
             }
         }
 
