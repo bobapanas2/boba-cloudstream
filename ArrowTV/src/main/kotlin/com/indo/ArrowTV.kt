@@ -90,9 +90,15 @@ class ArrowTV(private val appContext: Context) : TmdbProvider() {
                 fetchDirectStream(apiUrl, embedUrl, subtitleCallback, callback)
             } catch (e: Exception) {
                 Log.d(TAG, "punkflix failed: $e")
-                false
+                DirectResult.Failed
             }
-            if (direct) return@coroutineScope true
+            if (direct == DirectResult.Ok) return@coroutineScope true
+            // Explicit 404: the title is not on the source at all, so the
+            // WebView fallback would only burn its full timeout. Fail fast.
+            if (direct == DirectResult.NotFound) {
+                Log.d(TAG, "punkflix 404, skipping webview fallback")
+                return@coroutineScope false
+            }
 
             // Last resort only: the old WebView playlist catch.
             val caught = try {
@@ -120,36 +126,51 @@ class ArrowTV(private val appContext: Context) : TmdbProvider() {
      * Referer and Origin (that is how the player itself asks). The JSON's stream.hls becomes the
      * M3U8 link, quality.resolution (when present) its quality, and subtitles[] from the same
      * JSON go to [subtitleCallback]. Shapes vary, so every field is read defensively: a missing
-     * or unexpected shape returns false and the WebView fallback takes over.
+     * or unexpected shape fails and the WebView fallback takes over (an explicit 404 does not).
      */
+    private enum class DirectResult { Ok, Failed, NotFound }
+
+    // "1920x804" is width x height: the height (after the x) decides the
+    // label. Filtering all digits would read 1920804 and label it 2160p.
+    private fun parseResolution(raw: String?): Int? {
+        if (raw.isNullOrBlank()) return null
+        val heightPart = raw.substringAfterLast('x').substringAfterLast('X')
+            .substringAfterLast('×')
+        return heightPart.filter { it.isDigit() }.toIntOrNull()?.takeIf { it in 100..4320 }
+    }
+
     private suspend fun fetchDirectStream(
         apiUrl: String,
         embedUrl: String,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
-    ): Boolean {
-        val text = app.get(
+    ): DirectResult {
+        val resp = app.get(
             apiUrl,
             headers = mapOf(
                 "Referer" to embedUrl,
                 "Origin" to PLAYER_ORIGIN,
                 "Accept" to "application/json"
             )
-        ).text
-        if (text.isBlank()) return false
+        )
+        if (resp.code == 404) return DirectResult.NotFound
+        val text = resp.text
+        if (text.isBlank()) return DirectResult.Failed
         val root = JSONObject(text)
         val stream = root.optJSONObject("stream") ?: root
         val hls = stream.optString("hls").ifBlank { null }
             ?: stream.optString("url").takeIf { it.contains(".m3u8") }
-            ?: return false
-        if (!hls.startsWith("http")) return false
+            ?: return DirectResult.Failed
+        if (!hls.startsWith("http")) return DirectResult.Failed
 
         val resolution = when (val qualityRaw = stream.opt("quality") ?: root.opt("quality")) {
-            is JSONObject -> qualityRaw.optInt("resolution", 0).takeIf { it > 0 }
-                ?: qualityRaw.optString("resolution").filter { it.isDigit() }.toIntOrNull()
-            is Number -> qualityRaw.toInt().takeIf { it > 0 }
-            is String -> qualityRaw.filter { it.isDigit() }.toIntOrNull()
-            else -> stream.optInt("resolution", 0).takeIf { it > 0 }
+            is JSONObject -> qualityRaw.optInt("resolution", 0).takeIf { it in 100..4320 }
+                ?: parseResolution(qualityRaw.optString("resolution"))
+                ?: parseResolution(qualityRaw.optString("label"))
+            is Number -> qualityRaw.toInt().takeIf { it in 100..4320 }
+            is String -> parseResolution(qualityRaw)
+            else -> stream.optInt("resolution", 0).takeIf { it in 100..4320 }
+                ?: parseResolution(stream.optString("resolution"))
         }
         val quality = when {
             resolution == null -> Qualities.Unknown.value
@@ -192,7 +213,7 @@ class ArrowTV(private val appContext: Context) : TmdbProvider() {
             }
         }
         Log.d(TAG, "punkflix stream ok, quality=$quality")
-        return true
+        return DirectResult.Ok
     }
 
     private class Caught(val url: String, val headers: Map<String, String>)
