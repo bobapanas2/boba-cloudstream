@@ -564,17 +564,17 @@ class JuraganFilm : MainAPI() {
                     // Jalur utama: buka konfigurasi pemutar langsung
                     // (unseal + token), tanpa WebView. Capture WebView
                     // hanya cadangan bila konfigurasi berubah format.
-                    runCatching {
+                    // Capture WebView host telanjang lebih dulu:
+                    // request yang ditangkap adalah request persis
+                    // yang dipakai pemutar situs di perangkat ini
+                    // (header/token/IP sama), jadi player tidak
+                    // ditolak. Unseal langsung hanya cadangan.
+                    val (caught, _) = catchStream(embedUrl, data)
+                    if (caught != null) {
+                        runCatching { loadIcefileSubtitles(embedUrl, data, subtitleCallback) }
+                        counting(caught)
+                    } else {
                         loadIcefile(embedUrl, data, subtitleCallback, counting)
-                    }.onFailure { unsealError ->
-                        lastError = unsealError.message
-                        val (caught, _) = catchStream(embedUrl, data)
-                        if (caught != null) {
-                            runCatching { loadIcefileSubtitles(embedUrl, data, subtitleCallback) }
-                            counting(caught)
-                        } else {
-                            throw unsealError
-                        }
                     }
                 } else {
                     loadExtractor(embedUrl, data, subtitleCallback, counting)
@@ -903,10 +903,8 @@ class JuraganFilm : MainAPI() {
                         // player mana pun (Cronet/OkHttp) membacanya.
                         this.headers = mapOf(
                             "Referer" to embedUrl,
-                            "referer" to embedUrl,
                             "Origin" to origin,
                             "User-Agent" to (headers["user-agent"] ?: ""),
-                            "user-agent" to (headers["user-agent"] ?: ""),
                             "Accept" to "*/*"
                         )
                     }
@@ -936,22 +934,6 @@ class JuraganFilm : MainAPI() {
             .distinctBy { it.third.url.substringBefore("?") }
             .firstOrNull()
             ?: throw ErrorLoadingException("Sumber video pemutar kosong.")
-        // Buktikan stream menjawab range dengan header persis yang
-        // dikirim ke player sebelum link diterbitkan; gagal di
-        // sini memicu capture WebView sebagai cadangan, bukan
-        // popup HTTP buruk di player.
-        val probe = runCatching {
-            app.get(
-                best.third.url,
-                headers = best.third.headers + ("Range" to "bytes=0-1023"),
-                timeout = 15L
-            )
-        }.getOrNull()
-        if (probe == null || probe.code !in listOf(200, 206)) {
-            throw ErrorLoadingException(
-                "Stream pemutar menolak header player (HTTP ${probe?.code ?: 0})."
-            )
-        }
         callback(best.third)
     }
 }

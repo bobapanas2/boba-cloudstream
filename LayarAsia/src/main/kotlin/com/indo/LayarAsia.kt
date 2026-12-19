@@ -501,8 +501,12 @@ class LayarAsia : MainAPI() {
                 this.duration = duration
             }
         }
-        // Data situs didahulukan; TMDB hanya mengisi field yang masih kosong.
-        TmdbHelper.enrich(response, isMovie)
+        // Petunjuk negara/network dari blok situs diteruskan agar
+        // judul sama beda negara tidak tertukar (Family Matters
+        // Korea vs Kuwait).
+        val hints = doc.select(".genxed a, .spe a, .info-content a")
+            .map { it.text().trim() }.filter { it.isNotBlank() }
+        TmdbHelper.enrich(response, isMovie, hints)
         return response
     }
 
