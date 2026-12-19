@@ -1,9 +1,9 @@
-version = 10
+version = 11
 
 cloudstream {
     language = "id"
     authors = listOf("Boba CloudStream")
     status = 1
     tvTypes = listOf("TvSeries", "Movie")
-    iconUrl = "https://www.google.com/s2/favicons?domain=https://tv1.nontondrama.vip&sz=%size%"
+    iconUrl = "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/LK21.png"
 }

@@ -1,4 +1,4 @@
-version = 3
+version = 4
 
 cloudstream {
     language = "id"
@@ -6,5 +6,5 @@ cloudstream {
     description = "Film dan series dari Ngefilm21"
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "AsianDrama")
-    iconUrl = "https://www.google.com/s2/favicons?domain=https://new39.ngefilm.site&sz=%size%"
+    iconUrl = "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Ngefilm.png"
 }

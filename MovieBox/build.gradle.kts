@@ -1,9 +1,9 @@
-version = 6
+version = 7
 
 cloudstream {
     language = "id"
     authors = listOf("Boba CloudStream")
     status = 1
     tvTypes = listOf("Anime", "Movie", "TvSeries")
-    iconUrl = "https://www.google.com/s2/favicons?domain=https://themoviebox.org&sz=%size%"
+    iconUrl = "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/MovieBox.png"
 }

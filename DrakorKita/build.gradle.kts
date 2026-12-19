@@ -1,4 +1,4 @@
-version = 2
+version = 3
 
 cloudstream {
     language = "id"
@@ -6,5 +6,5 @@ cloudstream {
     description = "Drama Korea subtitle Indonesia dari DrakorKita"
     status = 1
     tvTypes = listOf("AsianDrama", "TvSeries", "Movie")
-    iconUrl = "https://www.google.com/s2/favicons?domain=https://drakor.kita.mobi&sz=%size%"
+    iconUrl = "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/DrakorKita.png"
 }

@@ -1,4 +1,4 @@
-version = 3
+version = 4
 
 cloudstream {
     language = "id"
@@ -6,5 +6,5 @@ cloudstream {
     description = "Drama Asia dari Oppadrama"
     status = 1
     tvTypes = listOf("AsianDrama", "TvSeries", "Movie")
-    iconUrl = "https://www.google.com/s2/favicons?domain=https://oppadrama.io&sz=%size%"
+    iconUrl = "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Oppadrama.png"
 }
