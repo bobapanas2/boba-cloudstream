@@ -37,4 +37,14 @@ https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/repo.json
 
 ## Terima Kasih
 
-Fork ini berangkat dari [ExtremeBoyGG/nonton-indo](https://github.com/ExtremeBoyGG/nonton-indo) — terima kasih kepada pembuat asalnya. Terima kasih juga kepada [CloudStream 3](https://github.com/recloudstream/cloudstream), [hexated](https://github.com/hexated/cloudstream-extensions-hexated), dan TMDB untuk data metadata. Lisensi [MIT](LICENSE).
+- [ExtremeBoyGG](https://github.com/ExtremeBoyGG) — pembuat repo asal [nonton-indo](https://github.com/ExtremeBoyGG/nonton-indo)
+- [CloudStream](https://github.com/recloudstream/cloudstream) — aplikasi pemutar ekstensinya
+- [hexated](https://github.com/hexated/cloudstream-extensions-hexated) — referensi ekstensi CloudStream
+- [TMDB](https://www.themoviedb.org) — data metadata
+- Situs-situs sumber pada daftar di atas — katalog dan kontennya
+
+Lisensi [MIT](LICENSE).
+
+## Disclaimer
+
+Repo ini hanya menyediakan ekstensi yang mengambil katalog dan metadata dari situs pihak ketiga. Repo ini tidak menyimpan, mengunggah, atau meng-hosting berkas video apa pun. Semua konten adalah milik pemiliknya masing-masing. Gunakan ekstensi ini sesuai hukum yang berlaku di wilayah Anda. Keberatan terkait hak cipta silakan diarahkan ke situs sumber konten tersebut.
