@@ -27,8 +27,12 @@ import java.net.URLEncoder
 // Juragan Film (tv55.juragan.film, tema Muvipro WordPress).
 // Katalog situs ditampilkan apa adanya, tanpa penyaringan kategori.
 // Halaman detail memuat iframe pemutar icefile.web.id; tautan putar
-// diambil dari konfigurasi pemutar itu (sumber ter-seal + token putar),
-// dibuktikan langsung: token diterbitkan dan stream MP4 menjawab 206.
+// diambil langsung dari konfigurasi pemutar itu (sumber ter-seal +
+// token putar) tanpa WebView. Host pemutar WAJIB telanjang
+// (icefile.web.id): konfigurasi ter-seal untuk host itu, sehingga
+// www.icefile.web.id gagal dibuka, token ditolak 403, dan stream
+// ikut 403. Dibuktikan langsung: unseal + token + stream 206 hanya
+// di host telanjang dengan UA browser dan Referer halaman embed.
 class JuraganFilm : MainAPI() {
     override var mainUrl = "https://tv55.juragan.film"
     override var name = "Juragan Film"
@@ -523,56 +527,56 @@ class JuraganFilm : MainAPI() {
             callback(link)
         }
 
+        // Direct MP4/HLS di halaman detail (generasi situs lama memakai
+        // tautan langsung / scroll.web.id / halaman /file/?id=) diambil
+        // apa adanya tanpa pemutar.
+        if (emitDirectLinks(doc.html(), data, counting)) return true
+        val filePages = Regex("""href="([^"]*(?:/file/\?id=|action=download)[^"]*)"""")
+            .findAll(doc.html()).mapNotNull { fixUrlNull(it.groupValues[1].replace("&amp;", "&")) }
+            .distinct().take(5)
+        for (filePage in filePages) {
+            val fileHtml = runCatching { fetchRespStable(filePage, headers).text }.getOrNull() ?: continue
+            if (emitDirectLinks(fileHtml, filePage, counting)) return true
+        }
+
         val embedUrls = doc.select("iframe[src], iframe[data-src]")
             .mapNotNull { fixUrlNull(it.attr("src").ifBlank { it.attr("data-src") }) }
             .filter { !it.contains("youtube.com") && !it.contains("youtu.be") }
+            // Host pemutar dinormalisasi ke telanjang: www.icefile.web.id
+            // membuat konfigurasi gagal dibuka dan token/stream 403.
+            .map { it.replace("www.icefile.web.id", "icefile.web.id") }
             .distinct()
         if (embedUrls.isEmpty()) {
             throw ErrorLoadingException("Tidak ada pemutar di halaman Juragan Film ini.")
         }
 
-        // Server icefile yang terbukti jalan diproses lebih dulu.
         val ordered = embedUrls.sortedBy { if (it.contains("icefile.web.id")) 0 else 1 }
         var lastError: String? = null
         for (embedUrl in ordered) {
-            // Cadangan host telanjang bila sub-domain www tertahan
-            // jaringan (terbukti menjawab rantai yang sama).
-            val attempts = if (embedUrl.contains("www.icefile.web.id")) {
-                listOf(embedUrl, embedUrl.replace("www.icefile.web.id", "icefile.web.id"))
-            } else {
-                listOf(embedUrl)
-            }
-            var skipAttempts = false
-            for (attempt in attempts) {
-                if (found || skipAttempts) break
-                runCatching {
-                    if (attempt.contains("icefile.web.id")) {
-                        // Jalur utama: tangkap request stream asli dari
-                        // WebView pemutar. URL sumber hasil unseal sama
-                        // untuk semua kualitas dan stream-nya menjawab
-                        // 400 di luar pemutar (service worker pemutar
-                        // yang menulis ulang request-nya), jadi link
-                        // unseal loading terus di player perangkat.
-                        val (caught, timedOut) = catchStream(attempt, data)
+            if (found) break
+            runCatching {
+                if (embedUrl.contains("icefile.web.id")) {
+                    // Jalur utama: buka konfigurasi pemutar langsung
+                    // (unseal + token), tanpa WebView. Capture WebView
+                    // hanya cadangan bila konfigurasi berubah format.
+                    runCatching {
+                        loadIcefile(embedUrl, data, subtitleCallback, counting)
+                    }.onFailure { unsealError ->
+                        lastError = unsealError.message
+                        val (caught, _) = catchStream(embedUrl, data)
                         if (caught != null) {
-                            // Subtitle dari config tetap diambil walau
-                            // capture sukses; gagalnya tidak menggagalkan link.
-                            runCatching { loadIcefileSubtitles(attempt, data, subtitleCallback) }
+                            runCatching { loadIcefileSubtitles(embedUrl, data, subtitleCallback) }
                             counting(caught)
                         } else {
-                            // Timeout capture: langsung fallback, jangan
-                            // ulangi capture di host kedua.
-                            if (timedOut) skipAttempts = true
-                            loadIcefile(attempt, data, subtitleCallback, counting)
+                            throw unsealError
                         }
-                    } else {
-                        loadExtractor(attempt, data, subtitleCallback, counting)
                     }
-                }.onFailure {
-                    lastError = it.message ?: it.javaClass.simpleName
+                } else {
+                    loadExtractor(embedUrl, data, subtitleCallback, counting)
                 }
+            }.onFailure {
+                lastError = it.message ?: it.javaClass.simpleName
             }
-            if (found) break
         }
         if (!found) {
             throw ErrorLoadingException(
@@ -583,6 +587,47 @@ class JuraganFilm : MainAPI() {
         return true
     }
 
+
+    // Tautan media langsung dari HTML (MP4/HLS/scroll.web.id), pola
+    // generasi situs lama. .txt adalah playlist HLS tersamar.
+    private fun emitDirectLinks(
+        html: String,
+        refererPage: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val clean = html.replace("\\/", "/").replace("&amp;", "&")
+        val urls = Regex(
+            """https?://[^"'\\\s<>]+?(?:\.m3u8|\.mp4|\.txt)(?:\?[^"'\\\s<>]*)?""",
+            RegexOption.IGNORE_CASE
+        ).findAll(clean).map { it.value.replace(".txt", ".m3u8") }
+            .filterNot { it.contains("youtube") || it.contains("vast") }
+            .distinct().take(10).toList()
+        var emitted = false
+        for (url in urls) {
+            val isHls = url.contains(".m3u8", ignoreCase = true)
+            val mediaReferer = if (url.contains("scroll.web.id", true)) "$mainUrl/" else refererPage
+            val quality = qualityOf(url)
+            callback(
+                newExtractorLink(
+                    name,
+                    if (quality == Qualities.Unknown.value) name else "$name ${quality}p",
+                    url,
+                    type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                ) {
+                    this.quality = quality
+                    this.referer = mediaReferer
+                    this.headers = mapOf(
+                        "User-Agent" to (headers["user-agent"] ?: ""),
+                        "Referer" to mediaReferer,
+                        "Origin" to runCatching { URI(mediaReferer).let { "${it.scheme}://${it.host}" } }.getOrDefault(mainUrl),
+                        "Accept" to "*/*"
+                    )
+                }
+            )
+            emitted = true
+        }
+        return emitted
+    }
 
     /**
      * Buka embed pemutar di WebView dan tangkap request stream asli
