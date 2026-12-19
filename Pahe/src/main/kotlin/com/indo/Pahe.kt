@@ -412,7 +412,7 @@ class Pahe : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         throw ErrorLoadingException(
-            "Link putar Pahe di balik captcha. Plugin ini katalog saja."
+            "Pahe hanya menyediakan link unduhan file host di balik shortener + captcha per link, bukan streaming. Plugin ini katalog saja; putar judul yang sama dari plugin lain."
         )
     }
 }
