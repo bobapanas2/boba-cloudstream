@@ -99,7 +99,11 @@ object TmdbHelper {
                 response.actors = response.actors.orEmpty() +
                     ActorData(actor = Actor(meta.director, null), roleString = "Sutradara")
             }
-            if (response.trailers.isEmpty() && !meta.trailerUrl.isNullOrBlank()) {
+            // Cuplikan TMDB adalah utama: trailer situs bisa saja
+            // trailer film lain, jadi bila cocok ketat trailer TMDB
+            // menggantikannya, bukan sekadar mengisi yang kosong.
+            if (!meta.trailerUrl.isNullOrBlank()) {
+                response.trailers.clear()
                 response.trailers.add(TrailerData(meta.trailerUrl, null, false))
             }
             response.syncData["tmdb"] = meta.tmdbId.toString()
@@ -322,6 +326,32 @@ object TmdbHelper {
                 if (fallback == null) fallback = url
             }
             if (trailerUrl == null) trailerUrl = fallback
+        }
+
+        if (trailerUrl == null) {
+            // append_to_response kadang tidak membawa videos untuk
+            // bahasa id; coba endpoint videos en-US lalu tanpa bahasa.
+            for (langParam in listOf("&language=en-US", "")) {
+                val vResp = runCatching {
+                    app.get("$BASE_URL/$type/$tmdbId/videos?api_key=$API_KEY$langParam")
+                }.getOrNull() ?: continue
+                if (vResp.code != 200) continue
+                val arr = JSONObject(vResp.text).optJSONArray("results") ?: continue
+                var fb: String? = null
+                for (i in 0 until arr.length()) {
+                    val v = arr.optJSONObject(i) ?: continue
+                    if (v.optString("site") != "YouTube") continue
+                    val key = v.optString("key").ifBlank { null } ?: continue
+                    val url = "https://www.youtube.com/watch?v=$key"
+                    if (v.optString("type") == "Trailer" && v.optBoolean("official", false)) {
+                        trailerUrl = url; break
+                    }
+                    if (fb == null && v.optString("type") == "Trailer") fb = url
+                    if (fb == null) fb = url
+                }
+                if (trailerUrl == null) trailerUrl = fb
+                if (trailerUrl != null) break
+            }
         }
 
         val releaseYear = (detail.optString("release_date").ifBlank { null }
