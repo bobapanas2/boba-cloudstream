@@ -63,7 +63,7 @@ class LK21 : MainAPI() {
         val killerHeaders = reqHeaders - "User-Agent"
         if (cfKiller.savedCookies.isNotEmpty()) {
             val solved = cfMutex.withLock {
-                app.get(url, headers = killerHeaders, interceptor = cfKiller, timeout = 60L).text
+                app.get(url, headers = killerHeaders, interceptor = cfKiller, timeout = 30L).text
             }
             if (!isChallenge(solved)) return Jsoup.parse(solved, url)
         }
@@ -72,7 +72,7 @@ class LK21 : MainAPI() {
         }.getOrNull()
         if (!plain.isNullOrBlank() && !isChallenge(plain)) return Jsoup.parse(plain, url)
         val solved = cfMutex.withLock {
-            app.get(url, headers = killerHeaders, interceptor = cfKiller, timeout = 60L).text
+            app.get(url, headers = killerHeaders, interceptor = cfKiller, timeout = 30L).text
         }
         if (isChallenge(solved)) {
             throw ErrorLoadingException("LK21 masih tertahan verifikasi Cloudflare. Coba lagi sebentar lagi.")

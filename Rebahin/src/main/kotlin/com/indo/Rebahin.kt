@@ -84,11 +84,11 @@ class Rebahin : MainAPI() {
                 !it.equals("User-Agent", ignoreCase = true)
             }
             if (postData == null) {
-                app.get(url, headers = killerHeaders, interceptor = cfKiller, timeout = 30L).text
+                app.get(url, headers = killerHeaders, interceptor = cfKiller, timeout = 20L).text
             } else {
                 app.post(
                     url, headers = killerHeaders, data = postData,
-                    interceptor = cfKiller, timeout = 30L
+                    interceptor = cfKiller, timeout = 20L
                 ).text
             }
         }

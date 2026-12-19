@@ -34,7 +34,7 @@ class Oppadrama : MainAPI() {
     // Ambil halaman situs dengan cek kode + challenge: halaman
     // galat/verifikasi jangan diparse seolah katalog/detail.
     private suspend fun fetchDoc(url: String): Document {
-        val res = app.get(url, headers = headers)
+        val res = app.get(url, headers = headers, timeout = 20L)
         if (res.code >= 400) {
             throw ErrorLoadingException(
                 "Oppadrama menjawab HTTP ${res.code}. Coba lagi sebentar lagi."

@@ -122,7 +122,7 @@ class Idlix : MainAPI() {
     // mematikan seksi lain, tetapi keduanya kosong di page 1 = error.
     private suspend fun getApiSection(name: String, page: Int, apiPath: String): Pair<HomePageList?, String?> {
         val resp = try {
-            app.get("$mainUrl/$apiPath?page=$page&limit=24", headers = apiHeaders, interceptor = cfKiller)
+            app.get("$mainUrl/$apiPath?page=$page&limit=24", headers = apiHeaders, interceptor = cfKiller, timeout = 25L)
         } catch (e: Exception) {
             Log.d(TAG, "section $apiPath failed: $e")
             return null to "jaringan: ${e.message ?: e.javaClass.simpleName}"
@@ -168,7 +168,7 @@ class Idlix : MainAPI() {
         ensureMainUrl()
         val q = URLEncoder.encode(query, "UTF-8")
         val resp = try {
-            app.get("$mainUrl/api/search?q=$q", headers = apiHeaders, interceptor = cfKiller)
+            app.get("$mainUrl/api/search?q=$q", headers = apiHeaders, interceptor = cfKiller, timeout = 25L)
         } catch (e: Exception) {
             Log.d(TAG, "search failed: $e")
             throw ErrorLoadingException(
@@ -276,7 +276,7 @@ class Idlix : MainAPI() {
 
         if (isSeries) {
             try {
-                val seriesResp = app.get("$mainUrl/api/series/$slug", headers = apiHeaders, interceptor = cfKiller)
+                val seriesResp = app.get("$mainUrl/api/series/$slug", headers = apiHeaders, interceptor = cfKiller, timeout = 25L)
                 val seriesJson = JSONObject(seriesResp.text)
                 val title = seriesJson.optString("title", "").ifBlank { null }
                 if (title != null) {
@@ -313,7 +313,7 @@ class Idlix : MainAPI() {
                                 defaultSeason.optJSONArray("episodes")
                             } else {
                                 try {
-                                    val sResp = app.get("$mainUrl/api/series/$slug/season/$sNum", headers = apiHeaders, interceptor = cfKiller)
+                                    val sResp = app.get("$mainUrl/api/series/$slug/season/$sNum", headers = apiHeaders, interceptor = cfKiller, timeout = 25L)
                                     val sJson = JSONObject(sResp.text)
                                     sJson.optJSONObject("season")?.optJSONArray("episodes")
                                 } catch (_: Exception) { null }
@@ -367,7 +367,7 @@ class Idlix : MainAPI() {
             } catch (_: Exception) {}
         } else {
             try {
-                val movieResp = app.get("$mainUrl/api/movies/$slug", headers = apiHeaders, interceptor = cfKiller)
+                val movieResp = app.get("$mainUrl/api/movies/$slug", headers = apiHeaders, interceptor = cfKiller, timeout = 25L)
                 val movieJson = JSONObject(movieResp.text)
                 val title = movieJson.optString("title", "").ifBlank { null }
                 if (title != null) {
@@ -415,7 +415,7 @@ class Idlix : MainAPI() {
         }
 
         // HTML fallback
-        val resp = app.get(onMainDomain(url), interceptor = cfKiller)
+        val resp = app.get(onMainDomain(url), interceptor = cfKiller, timeout = 25L)
         val raw = resp.text
         val html = raw.replace("\\\"", "\"")
 
@@ -482,7 +482,7 @@ class Idlix : MainAPI() {
 
         var found = false
         val resp = runCatching {
-            app.get(onMainDomain(data.substringBefore("#")), interceptor = cfKiller)
+            app.get(onMainDomain(data.substringBefore("#")), interceptor = cfKiller, timeout = 25L)
         }.getOrNull() ?: throw ErrorLoadingException(
             "Stream Idlix tidak tersedia saat ini, coba lagi sebentar lagi"
         )
@@ -598,7 +598,7 @@ class Idlix : MainAPI() {
         else "$mainUrl/series/$slug"
 
         try {
-            app.get(pageUrl, interceptor = cfKiller)
+            app.get(pageUrl, interceptor = cfKiller, timeout = 25L)
         } catch (_: Exception) {}
 
         val contentId: String
@@ -607,7 +607,7 @@ class Idlix : MainAPI() {
                 !directEpId.isNullOrBlank() -> directEpId
                 !directMovieId.isNullOrBlank() -> directMovieId
                 contentType == "movie" -> {
-                    val movieResp = app.get("$mainUrl/api/movies/$slug", headers = apiHeaders + mapOf("Referer" to "$pageUrl/"), interceptor = cfKiller)
+                    val movieResp = app.get("$mainUrl/api/movies/$slug", headers = apiHeaders + mapOf("Referer" to "$pageUrl/"), interceptor = cfKiller, timeout = 25L)
                     JSONObject(movieResp.text).optString("id", "")
                 }
                 extra.containsKey("season") -> {
@@ -615,7 +615,7 @@ class Idlix : MainAPI() {
                     val epNum = extra["episode"]?.toIntOrNull() ?: 1
                     var matchedId = ""
                     try {
-                        val seasonResp = app.get("$mainUrl/api/series/$slug/season/$sNum", headers = apiHeaders + mapOf("Referer" to "$pageUrl/"), interceptor = cfKiller)
+                        val seasonResp = app.get("$mainUrl/api/series/$slug/season/$sNum", headers = apiHeaders + mapOf("Referer" to "$pageUrl/"), interceptor = cfKiller, timeout = 25L)
                         val seasonJson = JSONObject(seasonResp.text)
                         val episodes = seasonJson.optJSONObject("season")?.optJSONArray("episodes")
                             ?: seasonJson.optJSONArray("episodes")
@@ -632,7 +632,7 @@ class Idlix : MainAPI() {
 
                     if (matchedId.isBlank()) {
                         try {
-                            val seriesResp = app.get("$mainUrl/api/series/$slug", headers = apiHeaders + mapOf("Referer" to "$pageUrl/"), interceptor = cfKiller)
+                            val seriesResp = app.get("$mainUrl/api/series/$slug", headers = apiHeaders + mapOf("Referer" to "$pageUrl/"), interceptor = cfKiller, timeout = 25L)
                             val seriesJson = JSONObject(seriesResp.text)
                             val defEps = seriesJson.optJSONObject("defaultSeason")?.optJSONArray("episodes")
                             if (defEps != null) {
@@ -649,7 +649,7 @@ class Idlix : MainAPI() {
                     matchedId
                 }
                 else -> {
-                    val seriesResp = app.get("$mainUrl/api/series/$slug", headers = apiHeaders + mapOf("Referer" to "$pageUrl/"), interceptor = cfKiller)
+                    val seriesResp = app.get("$mainUrl/api/series/$slug", headers = apiHeaders + mapOf("Referer" to "$pageUrl/"), interceptor = cfKiller, timeout = 25L)
                     val seriesJson = JSONObject(seriesResp.text)
                     seriesJson.optJSONObject("defaultSeason")?.optJSONArray("episodes")?.optJSONObject(0)?.optString("id", "")
                         ?: seriesJson.optString("id", "")

@@ -47,6 +47,54 @@ class JuraganFilm : MainAPI() {
 
     private val cfKiller = CloudflareKiller()
 
+
+    private fun isChallengeHtml(html: String): Boolean {
+        val lower = html.lowercase()
+        return lower.contains("just a moment") ||
+            lower.contains("challenges.cloudflare.com") ||
+            lower.contains("cf-chl") || lower.contains("attention required")
+    }
+
+    // Stabil: jalur polos dulu (situs menjawab 200 tanpa challenge
+    // di jaringan umum), retry sekali untuk gagal sesaat, killer
+    // hanya bila benar-benar challenge. Sebelumnya semua request
+    // katalog/detail/putar lewat WebView killer paralel sehingga
+    // di perangkat bisa menggantung/error lalu tiba-tiba bisa.
+    private suspend fun fetchDocStable(
+        url: String,
+        reqHeaders: Map<String, String> = headers
+    ): org.jsoup.nodes.Document {
+        var lastError: Exception? = null
+        repeat(2) {
+            try {
+                val res = app.get(url, headers = reqHeaders, timeout = 15L)
+                if (!isChallengeHtml(res.text)) return res.document
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        val solved = runCatching {
+            app.get(url, headers = reqHeaders, interceptor = cfKiller, timeout = 30L)
+        }.getOrNull()
+        if (solved != null && !isChallengeHtml(solved.text)) return solved.document
+        throw ErrorLoadingException(
+            "Juragan Film tidak menjawab stabil" +
+                (lastError?.message?.let { ": $it" } ?: "") +
+                ". Coba lagi sebentar lagi."
+        )
+    }
+
+    private suspend fun fetchRespStable(
+        url: String,
+        reqHeaders: Map<String, String>
+    ): com.lagradost.nicehttp.Response {
+        val plain = runCatching {
+            app.get(url, headers = reqHeaders, timeout = 15L)
+        }.getOrNull()
+        if (plain != null && !isChallengeHtml(plain.text)) return plain
+        return app.get(url, headers = reqHeaders, interceptor = cfKiller, timeout = 30L)
+    }
+
     override val mainPage = mainPageOf(
         "" to "Upload Terbaru",
         "kategori-film/box-office/" to "Film Box Office",
@@ -69,7 +117,7 @@ class JuraganFilm : MainAPI() {
     private val cardSelector = "article.item"
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val doc = app.get(pageUrl(request.data, page), headers = headers, interceptor = cfKiller).document
+        val doc = fetchDocStable(pageUrl(request.data, page))
         val items = doc.select(cardSelector).mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
         if (items.isEmpty() && page <= 1) {
             throw ErrorLoadingException("Katalog Juragan Film kosong dari server. Coba lagi sebentar lagi.")
@@ -86,7 +134,7 @@ class JuraganFilm : MainAPI() {
         for (page in 1..3) {
             val url = if (page <= 1) "$mainUrl/?s=$q" else "$mainUrl/page/$page/?s=$q"
             val doc = try {
-                app.get(url, headers = headers, interceptor = cfKiller).document
+                fetchDocStable(url)
             } catch (e: Exception) {
                 if (page <= 1) {
                     throw ErrorLoadingException("Pencarian Juragan Film gagal dimuat: ${e.message}")
@@ -189,7 +237,7 @@ class JuraganFilm : MainAPI() {
         // Episode series adalah halaman turunan /2/, /3/, ... dari halaman
         // series; muat halaman induknya agar semua episode tampil.
         val baseUrl = url.replace(Regex("""/\d+/?$"""), "/")
-        val doc = app.get(baseUrl, headers = headers, interceptor = cfKiller).document
+        val doc = fetchDocStable(baseUrl)
 
         val rawTitle = doc.selectFirst(".gmr-movie-data .entry-title, h3.entry-title, h1.entry-title, h1")
             ?.text()?.trim() ?: name
@@ -247,7 +295,7 @@ class JuraganFilm : MainAPI() {
                 .firstOrNull { !it.contains("/ongoing/") }
             if (categoryUrl != null) {
                 recommendations = runCatching {
-                    app.get(categoryUrl, headers = headers, interceptor = cfKiller).document
+                    fetchDocStable(categoryUrl)
                         .select(cardSelector)
                         .mapNotNull { toSearchResponse(it) }
                         .distinctBy { it.url }
@@ -463,7 +511,7 @@ class JuraganFilm : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val doc = try {
-            app.get(data, headers = headers, interceptor = cfKiller, timeout = 60L).document
+            fetchDocStable(data)
         } catch (e: Exception) {
             throw ErrorLoadingException("Halaman Juragan Film gagal dimuat: ${e.message}")
         }
@@ -653,11 +701,9 @@ class JuraganFilm : MainAPI() {
         val uri = URI(embedUrl)
         val host = uri.host ?: return
         val origin = "${uri.scheme}://$host"
-        val html = app.get(
+        val html = fetchRespStable(
             embedUrl,
-            headers = headers + ("Referer" to refererPage),
-            interceptor = cfKiller,
-            timeout = 60L
+            headers + ("Referer" to refererPage)
         ).text
         val config = extractPlayerConfig(html) ?: return
         emitConfigSubtitles(config, origin, subtitleCallback)
@@ -696,11 +742,9 @@ class JuraganFilm : MainAPI() {
         // dua request ini yang tanpa killer, jadi tantangan Cloudflare
         // ke host pemutar di jaringan perangkat mematikan semua judul
         // diam-diam walau katalog/detail terbuka.
-        val embedResp = app.get(
+        val embedResp = fetchRespStable(
             embedUrl,
-            headers = headers + ("Referer" to refererPage),
-            interceptor = cfKiller,
-            timeout = 60L
+            headers + ("Referer" to refererPage)
         )
         val html = embedResp.text
         if (embedResp.code !in 200..299 || !html.contains("var C=")) {
@@ -749,8 +793,7 @@ class JuraganFilm : MainAPI() {
                         "Sec-Fetch-Dest" to "empty"
                     ),
                     json = JsonAsString(body),
-                    interceptor = cfKiller,
-                    timeout = 60L
+                    timeout = 20L
                 )
             }.getOrNull()
             if (tokenResp != null) {

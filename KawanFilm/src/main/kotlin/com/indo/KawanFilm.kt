@@ -56,7 +56,7 @@ class KawanFilm : MainAPI() {
     private val cardSelector = "article.item"
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val doc = app.get(pageUrl(request.data, page), headers = headers).document
+        val doc = app.get(pageUrl(request.data, page), headers = headers, timeout = 20L).document
         val items = doc.select(cardSelector).mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
         if (items.isEmpty() && page <= 1) {
             throw ErrorLoadingException("Katalog KawanFilm kosong dari server. Coba lagi sebentar lagi.")
@@ -66,7 +66,7 @@ class KawanFilm : MainAPI() {
 
     override suspend fun search(query: String): List<SearchResponse> {
         val q = URLEncoder.encode(query.trim(), "UTF-8")
-        val doc = app.get("$mainUrl/?s=$q", headers = headers).document
+        val doc = app.get("$mainUrl/?s=$q", headers = headers, timeout = 20L).document
         return doc.select(cardSelector).mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
     }
 
@@ -128,7 +128,7 @@ class KawanFilm : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse {
-        val doc = app.get(url, headers = headers).document
+        val doc = app.get(url, headers = headers, timeout = 20L).document
         val rawTitle = doc.selectFirst("h1.entry-title, h1")?.text()?.trim() ?: name
         val title = cleanTitle(rawTitle)
         val poster = cleanPoster(doc.selectFirst("meta[property='og:image']")?.attr("content"))

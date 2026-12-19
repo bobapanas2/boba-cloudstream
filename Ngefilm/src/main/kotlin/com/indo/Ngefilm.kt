@@ -40,12 +40,12 @@ class Ngefilm : MainAPI() {
     // challenge, lempar error jujur — jangan kembalikan halaman verifikasi
     // seolah detail/katalog (judul palsu "Ngefilm").
     private suspend fun getDocument(url: String): Document {
-        var res = app.get(url, headers = headers, interceptor = cfKiller)
+        var res = app.get(url, headers = headers, interceptor = cfKiller, timeout = 25L)
         var doc = res.document
         var attempt = 1
-        while (attempt < 5 && isChallengePage(doc)) {
+        while (attempt < 3 && isChallengePage(doc)) {
             delay(1_500L * attempt)
-            res = app.get(url, headers = headers, interceptor = cfKiller)
+            res = app.get(url, headers = headers, interceptor = cfKiller, timeout = 25L)
             doc = res.document
             attempt++
         }

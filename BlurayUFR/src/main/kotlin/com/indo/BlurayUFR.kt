@@ -40,11 +40,11 @@ class BlurayUFR : MainAPI() {
      * callers can answer empty instead of throwing.
      */
     private suspend fun fetchDoc(url: String): Document? {
-        var resp = app.get(url, headers = headers)
+        var resp = app.get(url, headers = headers, timeout = 20L)
         if (resp.code == 404) return null
         if (isInterstitial(resp.text)) {
             delay(3500)
-            resp = app.get(url, headers = headers, cookies = resp.cookies)
+            resp = app.get(url, headers = headers, cookies = resp.cookies, timeout = 20L)
             if (resp.code == 404) return null
             if (isInterstitial(resp.text)) {
                 throw com.lagradost.cloudstream3.ErrorLoadingException(

@@ -44,7 +44,7 @@ class PusatFilm : MainAPI() {
         val base = request.data.trimEnd('/')
         val url = if (page <= 1) base else "$base/page/$page"
 
-        val doc = app.get(url, headers = headers).document
+        val doc = app.get(url, headers = headers, timeout = 20L).document
         val seenUrls = mutableSetOf<String>()
         val items = doc.select(".card-grid a[href*='/movie/'], .card-grid a[href*='/series/'], a[href*='/movie/'], a[href*='/series/']").mapNotNull {
             if (it.parents().any { p -> p.attr("aria-roledescription") == "slide" }) return@mapNotNull null
@@ -60,7 +60,7 @@ class PusatFilm : MainAPI() {
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val url = "$mainUrl/search?q=$encoded"
-        val doc = app.get(url, headers = headers).document
+        val doc = app.get(url, headers = headers, timeout = 20L).document
         val seenUrls = mutableSetOf<String>()
         return doc.select("a[href*='/movie/'], a[href*='/series/']").mapNotNull {
             val href = it.attr("href").trim()
@@ -139,7 +139,7 @@ class PusatFilm : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse {
-        val doc = app.get(url, headers = headers).document
+        val doc = app.get(url, headers = headers, timeout = 20L).document
 
         val rawTitle = doc.selectFirst("h1 img[alt]")?.attr("alt")?.ifBlank { null }
             ?: doc.selectFirst("h1 span[class*='text-4xl'], h1 span[class*='font-black']")?.text()?.ifBlank { null }

@@ -260,7 +260,7 @@ class ArrowTV(private val appContext: Context) : TmdbProvider() {
             "movie/$imdb"
         }
         val subs = try {
-            app.get("$OPENSUBTITLES_ADDON/subtitles/$path.json").parsedSafe<OsResponse>()?.subtitles
+            app.get("$OPENSUBTITLES_ADDON/subtitles/$path.json", timeout = 15L).parsedSafe<OsResponse>()?.subtitles
         } catch (e: Exception) {
             Log.d(TAG, "subtitles failed: $e")
             null

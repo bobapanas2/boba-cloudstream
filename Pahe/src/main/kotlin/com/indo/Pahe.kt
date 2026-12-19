@@ -39,7 +39,7 @@ class Pahe : MainAPI() {
         var lastError: Exception? = null
         repeat(2) { attempt ->
             try {
-                return app.get(url, headers = ua, timeout = 30L).document
+                return app.get(url, headers = ua, timeout = 20L).document
             } catch (e: Exception) {
                 lastError = e
                 if (attempt == 0) delay(600)

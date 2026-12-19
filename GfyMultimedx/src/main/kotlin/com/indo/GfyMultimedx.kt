@@ -100,13 +100,13 @@ class GfyMultimedx : MainAPI() {
         // request-nya anonim. Bila kartu tetap kosong, ulangi lewat
         // CloudflareKiller (verifikasi anti-bot bisa menyajikan
         // halaman tanpa kartu dengan status 200).
-        var doc = app.get(url, headers = getAuthHeaders()).document
+        var doc = app.get(url, headers = getAuthHeaders(), timeout = 20L).document
         if (doc.select("a.web-media-link, article.movie-card > a[href]").isEmpty()) {
             val retry = runCatching {
                 app.get(
                     url, headers = getAuthHeaders(),
                     interceptor = com.lagradost.cloudstream3.network.CloudflareKiller(),
-                    timeout = 60L
+                    timeout = 25L
                 ).document
             }.getOrNull()
             if (retry != null &&
@@ -127,7 +127,7 @@ class GfyMultimedx : MainAPI() {
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
         val url = "$mainUrl/cari?q=$encoded"
-        val doc = app.get(url, headers = getAuthHeaders()).document
+        val doc = app.get(url, headers = getAuthHeaders(), timeout = 20L).document
         val items = doc.select(
             "a.result-card, a.web-media-link, article.movie-card > a[href]"
         )
@@ -265,7 +265,7 @@ class GfyMultimedx : MainAPI() {
 
     override suspend fun load(url: String): LoadResponse {
         val reqHeaders = getAuthHeaders()
-        val resp = app.get(url, headers = reqHeaders)
+        val resp = app.get(url, headers = reqHeaders, timeout = 20L)
         val doc = resp.document
 
         if (isRedirectedHome(url, resp.url, doc) ||
@@ -427,7 +427,7 @@ class GfyMultimedx : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val reqHeaders = getAuthHeaders()
-        val pageResp = app.get(data, headers = reqHeaders)
+        val pageResp = app.get(data, headers = reqHeaders, timeout = 20L)
         val doc = pageResp.document
 
         if (isRedirectedHome(data, pageResp.url, doc) ||
@@ -502,7 +502,7 @@ class GfyMultimedx : MainAPI() {
                     )
                     if (postResp.code == 419 && attempt == 1) {
                         // Stale token: refresh the page cookies once.
-                        val refresh = app.get(data, headers = reqHeaders)
+                        val refresh = app.get(data, headers = reqHeaders, timeout = 20L)
                         GfyAuth.mergeSessionCookies(
                             com.lagradost.cloudstream3.CommonActivity.activity,
                             refresh.cookies

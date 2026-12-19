@@ -43,7 +43,7 @@ class MovieBox : MainAPI() {
     }
 
     private suspend fun apiGet(path: String): String {
-        return app.get("$apiBase$path", headers = baseHeaders).text
+        return app.get("$apiBase$path", headers = baseHeaders, timeout = 20L).text
     }
 
     private suspend fun apiPost(path: String, data: String): String {
