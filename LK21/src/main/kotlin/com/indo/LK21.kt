@@ -11,46 +11,116 @@ import org.json.JSONObject
 import org.jsoup.nodes.Element
 
 class LK21 : MainAPI() {
-    override var mainUrl = "https://tv9.nontondrama.my"
+    override var mainUrl = "https://tv1.nontondrama.vip"
     override var name = "LK21"
     override val hasMainPage = true
     override var lang = "id"
     override val hasDownloadSupport = true
     override val supportedTypes = setOf(TvType.TvSeries, TvType.Movie)
 
-    private val movieUrl = "https://tv12.lk21official.cc"
-    private val seriesUrl = "https://tv9.nontondrama.my"
+    // Domain cadangan bila resolusi portal gagal; portal resmi
+    // lk21.de (film) dan dramamu.lk21.de (series) mengarah ke sini.
+    private val defaultMovieUrl = "https://tv13.lk21official.cc"
+    private val defaultSeriesUrl = "https://tv1.nontondrama.vip"
 
-    private val defaultHeaders = mapOf(
-        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-        "Referer" to "$seriesUrl/"
+    @Volatile private var resolvedMovieUrl: String? = null
+    @Volatile private var resolvedSeriesUrl: String? = null
+    @Volatile private var domainsResolved = false
+
+    private val movieUrl: String get() = resolvedMovieUrl ?: defaultMovieUrl
+    private val seriesUrl: String get() = resolvedSeriesUrl ?: defaultSeriesUrl
+
+    private val userAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
+
+    private fun headersFor(isMovie: Boolean) = mapOf(
+        "User-Agent" to userAgent,
+        "Referer" to if (isMovie) "$movieUrl/" else "$seriesUrl/"
     )
 
+    /**
+     * Ikuti redirect portal resmi sekali saja lalu cache di memori.
+     * Kegagalan apa pun tidak mematikan plugin: domain cadangan dipakai.
+     * Host hasil hanya diterima bila masih mengandung penanda lama
+     * (lk21official / nontondrama) agar logika contains tetap cocok
+     * dan portal yang berubah jadi halaman lain tidak diikuti.
+     */
+    private suspend fun ensureDomains() {
+        if (domainsResolved) return
+        domainsResolved = true
+        resolvedMovieUrl = resolvePortal("https://lk21.de/", "lk21official") ?: resolvedMovieUrl
+        resolvedSeriesUrl = resolvePortal("https://dramamu.lk21.de/", "nontondrama") ?: resolvedSeriesUrl
+        resolvedSeriesUrl?.let { mainUrl = it }
+    }
+
+    private suspend fun resolvePortal(portal: String, hostHint: String): String? {
+        return try {
+            var current = portal
+            var result: String? = null
+            for (hop in 0 until 3) {
+                val location = app.get(
+                    current,
+                    headers = mapOf("User-Agent" to userAgent),
+                    allowRedirects = false,
+                    timeout = 5L
+                ).okhttpResponse.header("Location") ?: break
+                val absolute = when {
+                    location.startsWith("http") -> location
+                    location.startsWith("//") -> "https:$location"
+                    location.startsWith("/") -> {
+                        val origin = Regex("""^(https?://[^/]+)""").find(current)?.groupValues?.getOrNull(1)
+                            ?: break
+                        origin + location
+                    }
+                    else -> break
+                }
+                val host = Regex("""^https?://([^/]+)""").find(absolute)?.groupValues?.getOrNull(1)
+                    ?: break
+                if (host.contains(hostHint)) {
+                    result = "https://$host"
+                    break
+                }
+                current = absolute
+            }
+            result
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Ganti host lama/cadangan pada URL tersimpan dengan host aktif. */
+    private fun rewriteHost(url: String): String = when {
+        url.contains("lk21official") ->
+            url.replace(Regex("""^https?://[^/]+"""), movieUrl)
+        url.contains("nontondrama") ->
+            url.replace(Regex("""^https?://[^/]+"""), seriesUrl)
+        else -> url
+    }
+
     override val mainPage = mainPageOf(
-        "$movieUrl/latest" to "Film Terbaru",
-        "$movieUrl/populer" to "Film Populer",
-        "$movieUrl/top-movie-today" to "Top Movies / Box Office",
-        "$movieUrl/rating" to "Film Rating Tertinggi",
-        "$seriesUrl/latest" to "Series Terbaru",
-        "$seriesUrl/populer" to "Series Populer",
-        "$seriesUrl/series/ongoing" to "Series Ongoing",
-        "$seriesUrl/series/complete" to "Series Komplit",
-        "$seriesUrl/series/asian" to "Drama Asia",
-        "$seriesUrl/series/west" to "West Series"
+        "$defaultMovieUrl/latest" to "Film Terbaru",
+        "$defaultMovieUrl/populer" to "Film Populer",
+        "$defaultMovieUrl/top-movie-today" to "Top Movies / Box Office",
+        "$defaultMovieUrl/rating" to "Film Rating Tertinggi",
+        "$defaultSeriesUrl/latest" to "Series Terbaru",
+        "$defaultSeriesUrl/populer" to "Series Populer",
+        "$defaultSeriesUrl/series/ongoing" to "Series Ongoing",
+        "$defaultSeriesUrl/series/complete" to "Series Komplit",
+        "$defaultSeriesUrl/series/asian" to "Drama Asia",
+        "$defaultSeriesUrl/series/west" to "West Series"
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        ensureDomains()
+        val data = rewriteHost(request.data)
         val url = if (page <= 1) {
-            "${request.data}/"
+            "$data/"
         } else {
-            "${request.data}/page/$page"
+            "$data/page/$page"
         }
 
-        val isMovieReq = request.data.contains("lk21official")
-        val reqHeaders = mapOf(
-            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-            "Referer" to if (isMovieReq) "$movieUrl/" else "$seriesUrl/"
-        )
+        val isMovieReq = data.contains("lk21official")
+        val reqHeaders = headersFor(isMovieReq)
 
         val doc = app.get(url, headers = reqHeaders).document
         val items = doc.select("article[itemscope], article").mapNotNull { toSearchResponse(it, isMovieReq) }
@@ -58,8 +128,9 @@ class LK21 : MainAPI() {
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
+        ensureDomains()
         val searchUrl = "$seriesUrl/search?s=${query.trim().replace(" ", "+")}"
-        val doc = app.get(searchUrl, headers = defaultHeaders).document
+        val doc = app.get(searchUrl, headers = headersFor(false)).document
         val body = doc.selectFirst("body")
         val apiBase = body?.attr("data-search_url")?.ifBlank { null } ?: "https://gudangvape.com/"
         val thumbBase = body?.attr("data-thumbnail_url")?.ifBlank { null } ?: "https://poster.assetsy.de/wp-content/uploads/"
@@ -170,13 +241,10 @@ class LK21 : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse {
-        val isMovieUrl = url.contains("lk21official")
-        val reqHeaders = mapOf(
-            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-            "Referer" to if (isMovieUrl) "$movieUrl/" else "$seriesUrl/"
-        )
-
-        val doc = app.get(url, headers = reqHeaders).document
+        ensureDomains()
+        val fixedUrl = rewriteHost(url)
+        val isMovieUrl = fixedUrl.contains("lk21official")
+        val doc = app.get(fixedUrl, headers = headersFor(isMovieUrl)).document
 
         val historyJson = try {
             doc.selectFirst("script#watch-history-data")?.data()?.let { JSONObject(it) }
@@ -239,8 +307,8 @@ class LK21 : MainAPI() {
             } catch (_: Exception) {}
         }
 
-        return if (episodes.isNotEmpty()) {
-            newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
+        val response = if (episodes.isNotEmpty()) {
+            newTvSeriesLoadResponse(title, fixedUrl, TvType.TvSeries, episodes) {
                 this.posterUrl = poster
                 this.plot = plot
                 this.year = year
@@ -248,7 +316,7 @@ class LK21 : MainAPI() {
                 score?.let { this.score = Score.from10(it) }
             }
         } else {
-            newMovieLoadResponse(title, url, TvType.Movie, url) {
+            newMovieLoadResponse(title, fixedUrl, TvType.Movie, fixedUrl) {
                 this.posterUrl = poster
                 this.plot = plot
                 this.year = year
@@ -256,6 +324,8 @@ class LK21 : MainAPI() {
                 score?.let { this.score = Score.from10(it) }
             }
         }
+        TmdbHelper.enrich(response, episodes.isEmpty())
+        return response
     }
 
     private fun sanitizeAbyssPayload(enc: String): String? {
@@ -338,6 +408,29 @@ class LK21 : MainAPI() {
         }
     }
 
+    private suspend fun decAbyss(enc: String): JSONObject? {
+        return try {
+            val decRes = app.post(
+                "https://enc-dec.app/api/dec-abyss",
+                headers = mapOf(
+                    "User-Agent" to userAgent,
+                    "Content-Type" to "application/json",
+                    "Origin" to "https://playhydrax.com",
+                    "Referer" to "https://playhydrax.com/"
+                ),
+                json = JsonAsString(JSONObject().put("text", enc).toString())
+            ).text
+            val decJson = JSONObject(decRes)
+            if (decJson.optInt("status") != 200) null else decJson.optJSONObject("result")
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun isAbyssUrl(url: String): Boolean =
+        url.contains("abyssplayer") || url.contains("playhydrax") ||
+            url.contains("superplayer.my.id") || url.contains("hydrax")
+
     private suspend fun extractHydrax(
         embedUrl: String,
         playerUrl: String,
@@ -353,41 +446,17 @@ class LK21 : MainAPI() {
                 )
             ).text
 
-            val enc = Regex("""const\s+datas\s*=\s*"([^"]*)"""").find(areq)?.groupValues?.getOrNull(1) ?: return false
+            val enc = Regex("""(?:const|var|let)\s+datas\s*=\s*["']([^"']*)["']""")
+                .find(areq)?.groupValues?.getOrNull(1) ?: return false
 
             extractAbyssSubtitles(enc, subtitleCallback)
 
-            val jsonPayload = JSONObject().put("text", enc).toString()
-            var decRes = app.post(
-                "https://enc-dec.app/api/dec-abyss",
-                headers = mapOf(
-                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-                    "Content-Type" to "application/json",
-                    "Origin" to "https://playhydrax.com",
-                    "Referer" to "https://playhydrax.com/"
-                ),
-                json = JsonAsString(jsonPayload)
-            ).text
-
-            var decJson = JSONObject(decRes)
-            var result = decJson.optJSONObject("result")
-            if (result == null || decJson.optInt("status") != 200) {
+            // enc-dec kadang gagal sesaat: coba ulang 1x, lalu payload
+            // yang dibersihkan sebagai jalan terakhir.
+            var result = decAbyss(enc) ?: decAbyss(enc)
+            if (result == null) {
                 val sanitizedEnc = sanitizeAbyssPayload(enc)
-                if (sanitizedEnc != null) {
-                    val sanitizedPayload = JSONObject().put("text", sanitizedEnc).toString()
-                    decRes = app.post(
-                        "https://enc-dec.app/api/dec-abyss",
-                        headers = mapOf(
-                            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-                            "Content-Type" to "application/json",
-                            "Origin" to "https://playhydrax.com",
-                            "Referer" to "https://playhydrax.com/"
-                        ),
-                        json = JsonAsString(sanitizedPayload)
-                    ).text
-                    decJson = JSONObject(decRes)
-                    result = decJson.optJSONObject("result")
-                }
+                if (sanitizedEnc != null) result = decAbyss(sanitizedEnc)
             }
 
             if (result == null) return false
@@ -439,13 +508,10 @@ class LK21 : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val isMovieData = data.contains("lk21official")
-        val reqHeaders = mapOf(
-            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-            "Referer" to if (isMovieData) "$movieUrl/" else "$seriesUrl/"
-        )
-
-        val doc = app.get(data, headers = reqHeaders).document
+        ensureDomains()
+        val fixedData = rewriteHost(data)
+        val isMovieData = fixedData.contains("lk21official")
+        val doc = app.get(fixedData, headers = headersFor(isMovieData)).document
 
         val playerElements = doc.select("#player-list li a")
         val playerList = if (playerElements.isNotEmpty()) {
@@ -469,7 +535,12 @@ class LK21 : MainAPI() {
             name.contains("hydrax", ignoreCase = true) || url.contains("hydrax", ignoreCase = true)
         }
 
+        // foundAny hanya true bila callback benar-benar terpanggil.
         var foundAny = false
+        val counting: (ExtractorLink) -> Unit = { link ->
+            foundAny = true
+            callback(link)
+        }
 
         for ((serverName, playerUrl) in sortedPlayerList) {
             try {
@@ -491,11 +562,8 @@ class LK21 : MainAPI() {
 
                     val embedUrl = try { JSONObject(postRes).optString("embedUrl") } catch (e: Exception) { null }
                     if (!embedUrl.isNullOrBlank()) {
-                        if (host.equals("hydrax", ignoreCase = true) || embedUrl.contains("abyssplayer") || embedUrl.contains("playhydrax")) {
-                            val hydraxFound = extractHydrax(embedUrl, playerUrl, subtitleCallback, callback)
-                            if (hydraxFound) {
-                                foundAny = true
-                            }
+                        if (host.equals("hydrax", ignoreCase = true) || isAbyssUrl(embedUrl)) {
+                            extractHydrax(embedUrl, playerUrl, subtitleCallback, counting)
                         } else if (embedUrl.contains("playcdn.de")) {
                             val slug = embedUrl.substringAfterLast("/").substringBefore("?")
                             val verifyRes = app.get(
@@ -516,9 +584,9 @@ class LK21 : MainAPI() {
                                         "https://playcdn.de/"
                                     )
                                     if (m3u8Links.isNotEmpty()) {
-                                        m3u8Links.forEach { callback(it) }
+                                        m3u8Links.forEach { counting(it) }
                                     } else {
-                                        callback(
+                                        counting(
                                             newExtractorLink(
                                                 this.name,
                                                 "$name ($serverName)",
@@ -530,7 +598,7 @@ class LK21 : MainAPI() {
                                         )
                                     }
                                 } catch (e: Exception) {
-                                    callback(
+                                    counting(
                                         newExtractorLink(
                                             this.name,
                                             "$name ($serverName)",
@@ -541,16 +609,15 @@ class LK21 : MainAPI() {
                                         }
                                     )
                                 }
-                                foundAny = true
                             }
                         } else {
-                            loadExtractor(embedUrl, playerUrl, subtitleCallback, callback)
-                            foundAny = true
+                            loadExtractor(embedUrl, playerUrl, subtitleCallback, counting)
                         }
                     }
+                } else if (isAbyssUrl(playerUrl)) {
+                    extractHydrax(playerUrl, fixedData, subtitleCallback, counting)
                 } else {
-                    loadExtractor(playerUrl, data, subtitleCallback, callback)
-                    foundAny = true
+                    loadExtractor(playerUrl, fixedData, subtitleCallback, counting)
                 }
             } catch (e: Exception) {
                 // Abaikan server bermasalah, lanjutkan ke server berikutnya

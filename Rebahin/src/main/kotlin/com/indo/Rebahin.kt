@@ -2,8 +2,10 @@ package com.indo
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.json.JSONObject
+import java.net.URLEncoder
 
 class Rebahin : MainAPI() {
     override var mainUrl = "https://139.59.197.199"
@@ -70,7 +72,7 @@ class Rebahin : MainAPI() {
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val resp = app.get("$mainUrl/api/search?q=$query")
+        val resp = app.get("$mainUrl/api/search?q=${URLEncoder.encode(query, "UTF-8")}")
         val text = resp.text ?: return emptyList()
         val data = try { JSONObject(text).optJSONArray("data") } catch (e: Exception) { return emptyList() }
         if (data == null) return emptyList()
@@ -113,7 +115,7 @@ class Rebahin : MainAPI() {
         val score = Score.from10(voteAvg)
 
         val isSeries = url.contains("/tv/")
-        return if (isSeries) {
+        val response = if (isSeries) {
             val episodeUrls = mutableListOf<Episode>()
             val episodesMatch = Regex("\"episodes\":\\[([^\\]]+)\\]").find(html)
             if (episodesMatch != null) {
@@ -152,6 +154,8 @@ class Rebahin : MainAPI() {
                 posterUrl = poster; plot = description; this.tags = tags; this.year = year; this.score = score
             }
         }
+        TmdbHelper.enrich(response, isMovie = !isSeries)
+        return response
     }
 
     override suspend fun loadLinks(
@@ -161,9 +165,10 @@ class Rebahin : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val resp = app.get(data)
-        val raw = resp.text ?: return true
+        val raw = resp.text ?: return false
         val html = raw.replace("\\\"", "\"")
 
+        var foundAny = false
         var pos = 0
         while (true) {
             val srcIdx = html.indexOf("\"sources\":[", pos)
@@ -194,20 +199,22 @@ class Rebahin : MainAPI() {
                         this.quality = parseQuality(quality)
                         this.referer = "$mainUrl/"
                     })
+                    foundAny = true
                 }
                 objPos = objEnd + 1
             }
         }
-        return true
+        return foundAny
     }
 
     private fun parseQuality(q: String): Int {
         return when {
-            q.contains("4K", true) || q.contains("2160", true) -> 4
-            q.contains("1080", true) -> 3
-            q.contains("720", true) -> 2
-            q.contains("480", true) || q.contains("360", true) -> 1
-            else -> 3
+            q.contains("4K", true) || q.contains("2160", true) -> Qualities.P2160.value
+            q.contains("1080", true) || q.contains("FHD", true) -> Qualities.P1080.value
+            q.contains("720", true) || q.contains("HD", true) -> Qualities.P720.value
+            q.contains("480", true) -> Qualities.P480.value
+            q.contains("360", true) -> Qualities.P360.value
+            else -> Qualities.Unknown.value
         }
     }
 

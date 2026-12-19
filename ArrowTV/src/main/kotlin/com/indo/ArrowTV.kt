@@ -28,16 +28,18 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 
 /**
  * arrowtv.net. The catalog (home, search, details, seasons and episodes) comes from TMDB through
  * CloudStream's TmdbProvider; ArrowTV itself uses TMDB ids.
  *
- * ArrowTV's watch page (/watch/movie/<tmdb>, /watch/tv/<tmdb>?season=&episode=) embeds the Cinezo
- * player (player.cinezo.live/embed/...), which looks up its servers on its own and loads an HLS
- * master (media.punkflix.net/s/<hash>/index.m3u8 on the first server) without any click. Open the
- * watch page in a WebView and take the first .m3u8 request; the player's own requests to its
- * source endpoints are left to the page.
+ * Playback goes straight to the source API the Cinezo player itself uses:
+ * GET punkflix.net/movie/<tmdb>.json (or /tv/<tmdb>/<season>/<episode>.json) with the player embed
+ * as Referer/Origin; the JSON carries stream.hls, its quality and subtitles. Only if that fails
+ * does the old path run as a last resort: open ArrowTV's watch page (/watch/movie/<tmdb>,
+ * /watch/tv/<tmdb>?season=&episode=) in a WebView and take the first .m3u8 request (fragile: it
+ * can catch a dead playlist, and a DASH-only source never produces one).
  *
  * Subtitles: the player lists those of the OpenSubtitles Stremio addon (same files on
  * subs5.strem.io, same count) through a proxy that refuses requests from outside the page. The
@@ -59,32 +61,134 @@ class ArrowTV(private val appContext: Context) : TmdbProvider() {
     ): Boolean {
         val link = tryParseJson<TmdbLink>(data) ?: return false
         val id = link.tmdbID ?: return false
-        val pageUrl = if (link.season != null && link.episode != null) {
+        val isTv = link.season != null && link.episode != null
+        val pageUrl = if (isTv) {
             "$mainUrl/watch/tv/$id?season=${link.season}&episode=${link.episode}"
         } else {
             "$mainUrl/watch/movie/$id"
         }
+        val embedUrl = if (isTv) {
+            "$PLAYER_ORIGIN/embed/tv/$id/${link.season}/${link.episode}"
+        } else {
+            "$PLAYER_ORIGIN/embed/movie/$id"
+        }
+        val apiUrl = if (isTv) {
+            "$PUNKFLIX/tv/$id/${link.season}/${link.episode}.json"
+        } else {
+            "$PUNKFLIX/movie/$id.json"
+        }
 
-        val caught = coroutineScope {
-            // In parallel with the WebView, so the subtitles add no waiting.
+        return coroutineScope {
+            // In parallel, so the OpenSubtitles lookup adds no waiting.
             launch { addSubtitles(link, subtitleCallback) }
-            try {
+
+            // Main path: the source API directly.
+            val direct = try {
+                fetchDirectStream(apiUrl, embedUrl, subtitleCallback, callback)
+            } catch (e: Exception) {
+                Log.d(TAG, "punkflix failed: $e")
+                false
+            }
+            if (direct) return@coroutineScope true
+
+            // Last resort only: the old WebView playlist catch.
+            val caught = try {
                 catchPlaylist(pageUrl)
             } catch (e: Exception) {
                 Log.d(TAG, "webview failed: $e")
                 null
-            }
-        } ?: return false
+            } ?: return@coroutineScope false
 
-        fun header(name: String) = caught.headers.entries.firstOrNull { it.key.equals(name, true) }?.value
-        val linkHeaders = mutableMapOf<String, String>()
-        header("User-Agent")?.let { linkHeaders["User-Agent"] = it }
-        linkHeaders["Origin"] = header("Origin") ?: PLAYER_ORIGIN
-        callback(newExtractorLink(name, "$name HLS", caught.url, type = ExtractorLinkType.M3U8) {
-            this.referer = header("Referer") ?: "$PLAYER_ORIGIN/"
-            this.headers = linkHeaders
-            this.quality = Qualities.Unknown.value
+            fun header(name: String) = caught.headers.entries.firstOrNull { it.key.equals(name, true) }?.value
+            val linkHeaders = mutableMapOf<String, String>()
+            header("User-Agent")?.let { linkHeaders["User-Agent"] = it }
+            linkHeaders["Origin"] = header("Origin") ?: PLAYER_ORIGIN
+            callback(newExtractorLink(name, "$name HLS", caught.url, type = ExtractorLinkType.M3U8) {
+                this.referer = header("Referer") ?: "$PLAYER_ORIGIN/"
+                this.headers = linkHeaders
+                this.quality = Qualities.Unknown.value
+            })
+            true
+        }
+    }
+
+    /**
+     * Direct source lookup: punkflix.net/<movie|tv>/....json, asked with the Cinezo embed as
+     * Referer and Origin (that is how the player itself asks). The JSON's stream.hls becomes the
+     * M3U8 link, quality.resolution (when present) its quality, and subtitles[] from the same
+     * JSON go to [subtitleCallback]. Shapes vary, so every field is read defensively: a missing
+     * or unexpected shape returns false and the WebView fallback takes over.
+     */
+    private suspend fun fetchDirectStream(
+        apiUrl: String,
+        embedUrl: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val text = app.get(
+            apiUrl,
+            headers = mapOf(
+                "Referer" to embedUrl,
+                "Origin" to PLAYER_ORIGIN,
+                "Accept" to "application/json"
+            )
+        ).text
+        if (text.isBlank()) return false
+        val root = JSONObject(text)
+        val stream = root.optJSONObject("stream") ?: root
+        val hls = stream.optString("hls").ifBlank { null }
+            ?: stream.optString("url").takeIf { it.contains(".m3u8") }
+            ?: return false
+        if (!hls.startsWith("http")) return false
+
+        val resolution = when (val qualityRaw = stream.opt("quality") ?: root.opt("quality")) {
+            is JSONObject -> qualityRaw.optInt("resolution", 0).takeIf { it > 0 }
+                ?: qualityRaw.optString("resolution").filter { it.isDigit() }.toIntOrNull()
+            is Number -> qualityRaw.toInt().takeIf { it > 0 }
+            is String -> qualityRaw.filter { it.isDigit() }.toIntOrNull()
+            else -> stream.optInt("resolution", 0).takeIf { it > 0 }
+        }
+        val quality = when {
+            resolution == null -> Qualities.Unknown.value
+            resolution >= 2160 -> Qualities.P2160.value
+            resolution >= 1440 -> Qualities.P1440.value
+            resolution >= 1080 -> Qualities.P1080.value
+            resolution >= 720 -> Qualities.P720.value
+            resolution >= 480 -> Qualities.P480.value
+            resolution >= 360 -> Qualities.P360.value
+            else -> Qualities.Unknown.value
+        }
+
+        callback(newExtractorLink(name, "$name HLS", hls, type = ExtractorLinkType.M3U8) {
+            this.referer = "$PLAYER_ORIGIN/"
+            this.headers = mapOf("Origin" to PLAYER_ORIGIN)
+            this.quality = quality
         })
+
+        val subs = root.optJSONArray("subtitles") ?: stream.optJSONArray("subtitles")
+        if (subs != null) {
+            for (i in 0 until subs.length()) {
+                val (lang, url) = when (val item = subs.opt(i)) {
+                    is JSONObject -> {
+                        val subUrl = item.optString("url").ifBlank { item.optString("file") }
+                            .ifBlank { item.optString("src") }.ifBlank { null }
+                        val subLang = item.optString("lang").ifBlank { item.optString("language") }
+                            .ifBlank { item.optString("label") }.ifBlank { item.optString("name") }
+                            .ifBlank { null }
+                        subLang to subUrl
+                    }
+                    is String -> null to item.ifBlank { null }
+                    else -> null to null
+                }
+                if (!url.isNullOrBlank() && url.startsWith("http")) {
+                    // OpenSubtitles runs in parallel; keep callback calls serialized.
+                    synchronized(subtitleCallback) {
+                        subtitleCallback(newSubtitleFile(lang?.let { languageName(it) } ?: "Subtitle", url))
+                    }
+                }
+            }
+        }
+        Log.d(TAG, "punkflix stream ok, quality=$quality")
         return true
     }
 
@@ -119,7 +223,9 @@ class ArrowTV(private val appContext: Context) : TmdbProvider() {
         subs.map { languageName(it.lang!!) to it.url!! }
             .sortedBy { it.first }
             .distinctBy { it.second }
-            .forEach { (language, url) -> subtitleCallback(newSubtitleFile(language, url)) }
+            .forEach { (language, url) ->
+                synchronized(subtitleCallback) { subtitleCallback(newSubtitleFile(language, url)) }
+            }
         Log.d(TAG, "subtitles: ${subs.size} for $path")
     }
 
@@ -230,6 +336,7 @@ class ArrowTV(private val appContext: Context) : TmdbProvider() {
         private const val CATCH_TIMEOUT_MS = 45_000L
         private const val PLAYER_WAIT_MS = 10_000L
         private const val PLAYER_ORIGIN = "https://player.cinezo.live"
+        private const val PUNKFLIX = "https://punkflix.net"
         private const val OPENSUBTITLES_ADDON = "https://opensubtitles-v3.strem.io"
 
         private val BIBLIOGRAPHIC_TO_TERMINOLOGY = mapOf(

@@ -31,7 +31,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 class Idlix : MainAPI() {
-    override var mainUrl = "https://z3.idlixku.com"
+    override var mainUrl = "https://z4.idlixku.com"
     override var name = "Idlix"
     override val hasMainPage = true
     override var lang = "id"
@@ -126,14 +126,15 @@ class Idlix : MainAPI() {
                 }
             }
             val isSeries = apiPath.contains("series")
+            val year = yearOf(item, isSeries)
             val href = if (isSeries) "/series/$slug" else "/movie/$slug"
             if (isSeries)
                 newTvSeriesSearchResponse(title, fixUrl(href), TvType.TvSeries) {
-                    this.posterUrl = poster; this.score = Score.from10(voteAvg)
+                    this.posterUrl = poster; this.score = Score.from10(voteAvg); this.year = year
                 }
             else
                 newMovieSearchResponse(title, fixUrl(href), TvType.Movie) {
-                    this.posterUrl = poster; this.score = Score.from10(voteAvg)
+                    this.posterUrl = poster; this.score = Score.from10(voteAvg); this.year = year
                 }
         }
         return if (items.isEmpty()) null else HomePageList(name, items)
@@ -161,17 +162,66 @@ class Idlix : MainAPI() {
                     else -> null
                 }
             }
-            val href = if (contentType == "tv_series") "/series/$slug" else "/movie/$slug"
-            if (contentType == "tv_series")
+            val isSeries = contentType == "tv_series"
+            val year = yearOf(item, isSeries)
+            val href = if (isSeries) "/series/$slug" else "/movie/$slug"
+            if (isSeries)
                 newTvSeriesSearchResponse(title, fixUrl(href), TvType.TvSeries) {
-                    this.posterUrl = poster; this.score = Score.from10(voteAvg)
+                    this.posterUrl = poster; this.score = Score.from10(voteAvg); this.year = year
                 }
             else
                 newMovieSearchResponse(title, fixUrl(href), TvType.Movie) {
-                    this.posterUrl = poster; this.score = Score.from10(voteAvg)
+                    this.posterUrl = poster; this.score = Score.from10(voteAvg); this.year = year
                 }
         }
     }
+
+    /** Tahun dari releaseDate (film) / firstAirDate (serial) pada item API. */
+    private fun yearOf(item: JSONObject, isSeries: Boolean): Int? {
+        val primary = if (isSeries) "firstAirDate" else "releaseDate"
+        val secondary = if (isSeries) "releaseDate" else "firstAirDate"
+        return item.optString(primary, "").take(4).toIntOrNull()
+            ?: item.optString(secondary, "").take(4).toIntOrNull()
+    }
+
+    /**
+     * Pemeran dari cast[] API sendiri (name/character/profilePath),
+     * ditambah sutradara dari field director bila ada dan belum
+     * termasuk pemeran. Field yang tidak ada = dilewati diam-diam.
+     */
+    private fun siteActors(json: JSONObject): List<ActorData> {
+        val actors = mutableListOf<ActorData>()
+        json.optJSONArray("cast")?.let { cast ->
+            for (i in 0 until cast.length()) {
+                val c = cast.optJSONObject(i) ?: continue
+                val actorName = c.optString("name", "").ifBlank { null } ?: continue
+                val profilePath = c.optString("profilePath", "").ifBlank { null }
+                    ?: c.optString("profile_path", "").ifBlank { null }
+                val photo = when {
+                    profilePath == null -> null
+                    profilePath.startsWith("http") -> profilePath
+                    else -> "https://image.tmdb.org/t/p/w500$profilePath"
+                }
+                actors.add(
+                    ActorData(
+                        actor = Actor(actorName, photo),
+                        roleString = c.optString("character", "").ifBlank { null }
+                    )
+                )
+            }
+        }
+        val director = json.optString("director", "").ifBlank { null }
+            ?: json.optJSONObject("director")?.optString("name", "")?.ifBlank { null }
+        if (director != null && actors.none { it.actor.name == director }) {
+            actors.add(ActorData(actor = Actor(director, null), roleString = "Sutradara"))
+        }
+        return actors
+    }
+
+    /** Trailer dari trailerUrl API sendiri, hanya bila berupa URL. */
+    private fun siteTrailer(json: JSONObject): String? =
+        json.optString("trailerUrl", "").ifBlank { null }
+            ?.takeIf { it.startsWith("http") }
 
     override suspend fun load(url: String): LoadResponse {
         ensureMainUrl()
@@ -241,6 +291,10 @@ class Idlix : MainAPI() {
                                             this.episode = epNum
                                             this.season = sNum
                                             this.posterUrl = still
+                                            this.description =
+                                                ep.optString("overview", "").ifBlank { null }
+                                            this.runTime =
+                                                ep.optInt("runtime", 0).takeIf { it > 0 }
                                         })
                                     }
                                 }
@@ -248,14 +302,23 @@ class Idlix : MainAPI() {
                         }
                     }
                     if (episodeUrls.isNotEmpty()) {
-                        return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodeUrls) {
+                        val response = newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodeUrls) {
                             posterUrl = poster
                             backgroundPosterUrl = backdrop
                             this.plot = plot
                             this.tags = tags
                             this.year = year
                             this.score = score
+                            this.duration =
+                                seriesJson.optInt("runtime", 0).takeIf { it > 0 }
+                            val actors = siteActors(seriesJson)
+                            if (actors.isNotEmpty()) this.actors = actors
+                            siteTrailer(seriesJson)?.let {
+                                trailers.add(TrailerData(it, null, false))
+                            }
                         }
+                        TmdbHelper.enrich(response, isMovie = false)
+                        return response
                     }
                 }
             } catch (_: Exception) {}
@@ -287,14 +350,23 @@ class Idlix : MainAPI() {
 
                     val movieId = movieJson.optString("id", "")
                     val movieData = url + (if (movieId.isNotBlank()) "#movieId=$movieId" else "")
-                    return newMovieLoadResponse(title, url, TvType.Movie, movieData) {
+                    val response = newMovieLoadResponse(title, url, TvType.Movie, movieData) {
                         posterUrl = poster
                         backgroundPosterUrl = backdrop
                         this.plot = plot
                         this.tags = tags
                         this.year = year
                         this.score = score
+                        this.duration =
+                            movieJson.optInt("runtime", 0).takeIf { it > 0 }
+                        val actors = siteActors(movieJson)
+                        if (actors.isNotEmpty()) this.actors = actors
+                        siteTrailer(movieJson)?.let {
+                            trailers.add(TrailerData(it, null, false))
+                        }
                     }
+                    TmdbHelper.enrich(response, isMovie = true)
+                    return response
                 }
             } catch (_: Exception) {}
         }
@@ -325,7 +397,7 @@ class Idlix : MainAPI() {
         val voteAvg = Regex("\"voteAverage\":\"?([0-9.]+)\"?").find(html)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
         val score = Score.from10(voteAvg)
 
-        return if (isSeries) {
+        val response = if (isSeries) {
             val episodeUrls = mutableListOf<Episode>()
             Regex("""/series/[^/]+/season/(\d+)/episode/(\d+)""").findAll(html).forEach { m ->
                 val seasonNum = m.groupValues[1].toIntOrNull() ?: 1
@@ -346,6 +418,8 @@ class Idlix : MainAPI() {
                 posterUrl = poster; plot = description; this.tags = tags; this.year = year; this.score = score
             }
         }
+        TmdbHelper.enrich(response, isMovie = !isSeries)
+        return response
     }
 
     override suspend fun loadLinks(

@@ -63,9 +63,27 @@ class Oppadrama : MainAPI() {
 
     private fun cleanTitle(raw: String): String {
         return raw
+            .replace(Regex("""^Movie\s+""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s+(?:Episode|Ep)\s*\d+.*$""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s+Sub(?:title)?\s+Indo(?:nesia)?.*$""", RegexOption.IGNORE_CASE), "")
+            .replace(
+                Regex(
+                    """\s+(?:WEBRip|WEB-DL|WEBDL|Blu-?Ray|BRRip|HDRip|HDTV|DVDRip|HDTS|CAMRip|\d{3,4}p)\b.*$""",
+                    RegexOption.IGNORE_CASE
+                ), ""
+            )
             .trim()
+    }
+
+    // "Durasi: 45 min", "Durasi: 1 hr. 10 min" -> menit.
+    private fun parseDuration(info: List<String>): Int? {
+        val seg = info.firstOrNull { it.startsWith("Durasi", ignoreCase = true) } ?: return null
+        val hours = Regex("""(\d+)\s*(?:hr|jam|h)\b""", RegexOption.IGNORE_CASE)
+            .find(seg)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val minutes = Regex("""(\d+)\s*(?:mins?|menit|m)\b""", RegexOption.IGNORE_CASE)
+            .find(seg)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val total = hours * 60 + minutes
+        return total.takeIf { it > 0 }
     }
 
     private fun Element.imageUrl(): String? {
@@ -135,18 +153,24 @@ class Oppadrama : MainAPI() {
         val typeInfo = info.firstOrNull { it.startsWith("Tipe", ignoreCase = true) || it.startsWith("Type", ignoreCase = true) }
         val isMovie = typeInfo?.contains("Movie", ignoreCase = true) == true && epEls.size <= 1
 
+        val duration = parseDuration(info)
+
         if (isMovie) {
             val playUrl = epEls.firstOrNull()?.attr("href")?.let { fixUrlNull(it) } ?: url
-            return newMovieLoadResponse(title, url, TvType.Movie, playUrl) {
+            val response = newMovieLoadResponse(title, url, TvType.Movie, playUrl) {
                 this.posterUrl = poster
                 this.plot = plot
                 this.year = year
                 this.tags = tags
+                this.duration = duration
                 this.recommendations = recommendations
                 addActors(actors)
                 addTrailer(trailer)
                 score?.let { this.score = Score.from10(it) }
             }
+            // Backdrop/rating/trailer kosong dari situs diisi TMDB.
+            TmdbHelper.enrich(response, isMovie = true)
+            return response
         }
 
         val episodes = epEls.mapNotNull { a ->
@@ -162,11 +186,12 @@ class Oppadrama : MainAPI() {
             }
         }.reversed().ifEmpty { listOf(newEpisode(url) { this.name = "Episode 1"; this.episode = 1 }) }
 
-        return newTvSeriesLoadResponse(title, url, TvType.AsianDrama, episodes) {
+        val response = newTvSeriesLoadResponse(title, url, TvType.AsianDrama, episodes) {
             this.posterUrl = poster
             this.plot = plot
             this.year = year
             this.tags = tags
+            this.duration = duration
             this.recommendations = recommendations
             this.showStatus = when {
                 status == null -> null
@@ -177,6 +202,8 @@ class Oppadrama : MainAPI() {
             addTrailer(trailer)
             score?.let { this.score = Score.from10(it) }
         }
+        TmdbHelper.enrich(response, isMovie = false)
+        return response
     }
 
     private fun srcFromMirror(value: String): String? {
@@ -412,7 +439,12 @@ class Oppadrama : MainAPI() {
         }
     }
 
-    private suspend fun extractVidara(url: String, referer: String, callback: (ExtractorLink) -> Unit) {
+    private suspend fun extractVidara(
+        url: String,
+        referer: String,
+        callback: (ExtractorLink) -> Unit,
+        webViewTimeout: Long = 40_000L
+    ) {
         if (runCatching { extractVidaraHttp(url, referer, callback) }.getOrDefault(false)) return
         // Fallback: let the player run in a WebView and catch the m3u8 request.
         val request = runCatching {
@@ -423,7 +455,7 @@ class Oppadrama : MainAPI() {
                 useOkhttp = false,
                 script = VIDARA_AUTOPLAY_JS,
                 scriptCallback = { },
-                timeout = 40_000L
+                timeout = webViewTimeout
             ).resolveUsingWebView(url = url, referer = referer, headers = emptyMap(), method = "GET") { false }.first
         }.getOrNull() ?: return
         val linkHeaders = mutableMapOf<String, String>()
@@ -458,13 +490,27 @@ class Oppadrama : MainAPI() {
 
         var found = false
         val counting: (ExtractorLink) -> Unit = { found = true; callback(it) }
-        for (embed in embeds.filter { it.startsWith("http") && !it.contains("youtube.com") }) {
+        // Abyss/Hydrax diproses dulu; Vidara/embedorigin terakhir karena jalur HTTP-nya
+        // saat ini kosong dan fallback WebView-nya lama.
+        val ordered = embeds
+            .filter { it.startsWith("http") && !it.contains("youtube.com") }
+            .sortedBy { embed ->
+                when {
+                    embed.contains("abyssplayer") || embed.contains("hydrax") || embed.contains("abysscdn") -> 0
+                    embed.contains("embedorigin") || embed.contains("vidara") -> 2
+                    else -> 1
+                }
+            }
+        for (embed in ordered) {
             runCatching {
                 when {
                     embed.contains("abyssplayer") || embed.contains("hydrax") || embed.contains("abysscdn") ->
                         extractAbyss(embed, data, subtitleCallback, counting)
                     embed.contains("embedorigin") || embed.contains("vidara") ->
-                        extractVidara(embed, data, counting)
+                        extractVidara(
+                            embed, data, counting,
+                            webViewTimeout = if (found) 10_000L else 40_000L
+                        )
                     else -> loadExtractor(embed, data, subtitleCallback, counting)
                 }
             }

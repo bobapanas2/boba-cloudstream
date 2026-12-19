@@ -13,7 +13,7 @@ import org.jsoup.nodes.Element
 import java.net.URLEncoder
 
 class PusatFilm : MainAPI() {
-    override var mainUrl = "https://new1.pusatfilm21info.com"
+    override var mainUrl = "https://new3.pusatfilm21info.com"
     override var name = "PusatFilm"
     override val hasMainPage = true
     override var lang = "id"
@@ -25,21 +25,24 @@ class PusatFilm : MainAPI() {
         "Referer" to "$mainUrl/"
     )
 
+    // Baris sort lama dibuang: parameter sort diabaikan server
+    // sehingga isinya duplikat. Genre memakai pola /genre/<slug>
+    // yang sama dengan tautan genre di halaman detail.
     override val mainPage = mainPageOf(
-        "$mainUrl/movie?sort=release" to "Film Terbaru",
-        "$mainUrl/series?sort=release" to "Serial TV Terbaru",
-        "$mainUrl/movie?sort=popular" to "Film Populer",
-        "$mainUrl/series?sort=popular" to "Serial Populer",
-        "$mainUrl/movie?sort=rating" to "Rating Tertinggi"
+        "$mainUrl/movie" to "Film Terbaru",
+        "$mainUrl/series" to "Serial TV Terbaru",
+        "$mainUrl/genre/action" to "Genre Action",
+        "$mainUrl/genre/drama" to "Genre Drama",
+        "$mainUrl/genre/comedy" to "Genre Comedy",
+        "$mainUrl/genre/horror" to "Genre Horror",
+        "$mainUrl/genre/thriller" to "Genre Thriller",
+        "$mainUrl/genre/romance" to "Genre Romance",
+        "$mainUrl/genre/animation" to "Genre Animation"
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val base = request.data
-        val url = if (page <= 1) {
-            base
-        } else {
-            if (base.contains("?")) "$base&page=$page" else "$base?page=$page"
-        }
+        val base = request.data.trimEnd('/')
+        val url = if (page <= 1) base else "$base/page/$page"
 
         val doc = app.get(url, headers = headers).document
         val seenUrls = mutableSetOf<String>()
@@ -72,6 +75,7 @@ class PusatFilm : MainAPI() {
         return raw.replace(Regex("""^Nonton\s+(?:Film|Serial)?\s*(?:sub\s*indo(?:nesia)?)?\s*""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\b(?:sub\s*indo(?:nesia)?|subtitle\s*indonesia)\b""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s*[|/]\s*PUSATFILM21.*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*\(\d{4}\)\s*$"""), "")
             .replace(Regex("""\s+"""), " ")
             .trim(' ', '-', '|', '/')
             .trim()
@@ -100,15 +104,36 @@ class PusatFilm : MainAPI() {
         }
         if (title.isBlank()) return null
 
+        // Teks kartu memuat lencana kualitas, rating bintang, dan
+        // judul beserta (YYYY); tahun diambil dari judul itu.
+        val cardText = element.text()
+        val year = Regex("""\((\d{4})\)""").find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: Regex("""\((\d{4})\)""").find(cardText)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val rating = Regex("""★\s*([0-9]+(?:\.[0-9]+)?)""").find(cardText)
+            ?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.takeIf { it > 0.0 }
+        val quality = when {
+            Regex("""(?i)\bbluray\b""").containsMatchIn(cardText) -> "Bluray"
+            Regex("""(?i)\bweb-?dl\b""").containsMatchIn(cardText) -> "WEB-DL"
+            else -> null
+        }
+        // Poster TMDB ukuran original terlalu besar untuk kartu.
+        val posterUrl = poster?.let { fixUrlNull(it) }
+            ?.replace(Regex("""(image\.tmdb\.org/t/p/)(?:original|w1280|w780)/"""), "$1w500/")
+
         val isSeries = href.contains("/series/")
 
         return if (isSeries) {
             newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
-                this.posterUrl = poster?.let { fixUrlNull(it) }
+                this.posterUrl = posterUrl
+                this.year = year
+                rating?.let { this.score = Score.from10(it) }
             }
         } else {
             newMovieSearchResponse(title, href, TvType.Movie) {
-                this.posterUrl = poster?.let { fixUrlNull(it) }
+                this.posterUrl = posterUrl
+                this.year = year
+                rating?.let { this.score = Score.from10(it) }
+                if (quality != null) addQuality(quality)
             }
         }
     }
@@ -125,27 +150,79 @@ class PusatFilm : MainAPI() {
 
         val pageHtml = doc.html()
 
-        val poster = doc.selectFirst("meta[property='og:image']")?.attr("content")?.ifBlank { null }
+        // Poster dari posterPath TMDB ukuran w500; og:image adalah
+        // backdrop, bukan poster.
+        val posterPath = Regex(""""posterPath"\s*:\s*"([^"\\]+)"""").find(pageHtml)?.groupValues?.getOrNull(1)
+        val poster = posterPath?.let { "https://image.tmdb.org/t/p/w500$it" }
             ?: doc.selectFirst("img[src*='tmdb.org']")?.attr("src")?.ifBlank { null }
+                ?.replace(Regex("""(image\.tmdb\.org/t/p/)(?:original|w1280|w780)/"""), "$1w500/")
             ?: doc.selectFirst("img.poster")?.attr("src")?.ifBlank { null }
-            ?: Regex(""""posterPath"\s*:\s*"([^"\\]+)"""").find(pageHtml)?.groupValues?.getOrNull(1)?.let { "https://image.tmdb.org/t/p/w500$it" }
 
         val backdrop = doc.selectFirst("meta[property='og:image']")?.attr("content")?.ifBlank { null }
 
-        val plot = doc.selectFirst("meta[property='og:description']")?.attr("content")?.trim()
-            ?: doc.selectFirst("p.leading-relaxed, .synopsis, [itemprop='description']")?.text()?.trim()
+        // Sinopsis utuh di paragraf pertama; og:description terpotong.
+        val plot = doc.select("p.leading-relaxed").map { it.text().trim() }
+            .firstOrNull { it.length >= 40 }
+            ?: doc.selectFirst(".synopsis, [itemprop='description']")?.text()?.trim()?.ifBlank { null }
+            ?: doc.selectFirst("meta[property='og:description']")?.attr("content")?.trim()
 
-        val year = Regex("""\b(19\d{2}|20\d{2})\b""").find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            ?: Regex("""\b(19\d{2}|20\d{2})\b""").find(doc.select(".text-sm, .meta").text())?.groupValues?.getOrNull(1)?.toIntOrNull()
+        // Tahun HANYA dari og:title / slug / judul. Tahun pertama di
+        // halaman bisa milik film lain (Dune Part Two terbaca 2005),
+        // dan tahun salah membuat pencocokan TMDB menempel film lain.
+        val ogTitle = doc.selectFirst("meta[property='og:title']")?.attr("content").orEmpty()
+        val slug = url.substringBefore("?").trimEnd('/').substringAfterLast('/')
+        val year = Regex("""\((19\d{2}|20\d{2})\)""").find(ogTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: Regex("""(?:^|-)(19\d{2}|20\d{2})$""").find(slug)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: Regex("""\((19\d{2}|20\d{2})\)""").find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: Regex("""(?:^|-)(19\d{2}|20\d{2})(?:-|$)""").findAll(slug).lastOrNull()
+                ?.groupValues?.getOrNull(1)?.toIntOrNull()
 
-        val tags = doc.select("a[href*='/genre/']").map { it.text().trim() }.filter { it.isNotBlank() }
+        val tags = doc.select("a[href*='/genre/']").map { it.text().trim() }
+            .filter { it.isNotBlank() }.distinct()
 
-        val voteAvg = Regex(""""voteAverage"\s*:\s*"([0-9.]+)"""").find(pageHtml)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+        // Rating dari teks bintang di header dekat judul.
+        val headerText = generateSequence(doc.selectFirst("h1")) { it.parent() }
+            .take(4).map { it.text() }.firstOrNull { it.contains("★") }
+        val headerRating = headerText?.let {
+            Regex("""★\s*([0-9]+(?:\.[0-9]+)?)""").find(it)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+        }
+        val voteAvg = headerRating?.takeIf { it > 0.0 }
+            ?: Regex(""""voteAverage"\s*:\s*"?([0-9.]+)""").find(pageHtml)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
         val score = Score.from10(voteAvg)
+
+        val duration = parseDuration(headerText)
+            ?: Regex(""""(?:duration|runtime)"\s*:\s*"?(\d+)""").find(pageHtml)
+                ?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..1000 }
+            ?: parseDuration(doc.select(".text-sm, .meta").text())
+
+        // Pemeran dan sutradara dari tautan /person/.
+        val personLinks = doc.select("a[href*='/person/']")
+        val actors = personLinks.mapNotNull { a ->
+            val personName = a.text().trim().ifBlank {
+                a.selectFirst("img[alt]")?.attr("alt")?.trim().orEmpty()
+            }
+            if (personName.isBlank()) return@mapNotNull null
+            val context = a.parent()?.text().orEmpty()
+            val isDirector = Regex("""(?i)sutradara|director""").containsMatchIn(context) &&
+                !Regex("""(?i)pemeran|cast|aktor""").containsMatchIn(context)
+            ActorData(
+                actor = Actor(personName, null),
+                roleString = if (isDirector) "Sutradara" else null
+            )
+        }.distinctBy { it.actor.name }
+
+        val trailer = doc.selectFirst("a[href*='youtube.com/watch']")?.attr("href")?.ifBlank { null }
+            ?: doc.selectFirst("iframe[src*='youtube.com/embed/'], iframe[src*='youtube-nocookie.com/embed/']")
+                ?.attr("src")?.let { src ->
+                    Regex("""embed/([A-Za-z0-9_-]{6,})""").find(src)?.groupValues?.getOrNull(1)
+                        ?.let { "https://www.youtube.com/watch?v=$it" }
+                }
+            ?: Regex("""https?://(?:www\.)?youtube\.com/watch\?v=[A-Za-z0-9_-]+""")
+                .find(pageHtml.replace("\\/", "/"))?.value
 
         val isSeries = url.contains("/series/")
 
-        return if (isSeries) {
+        val response = if (isSeries) {
             val seriesSlug = url.substringAfter("/series/").substringBefore("/").substringBefore("?")
             val nextFEpisodes = extractSeasonsFromHtml(pageHtml, seriesSlug)
 
@@ -197,6 +274,11 @@ class PusatFilm : MainAPI() {
                 this.year = year
                 this.tags = tags
                 this.score = score
+                this.duration = duration
+                if (actors.isNotEmpty()) this.actors = actors
+                if (!trailer.isNullOrBlank()) {
+                    this.trailers.add(TrailerData(trailer, null, false))
+                }
             }
         } else {
             newMovieLoadResponse(title, url, TvType.Movie, url) {
@@ -206,9 +288,34 @@ class PusatFilm : MainAPI() {
                 this.year = year
                 this.tags = tags
                 this.score = score
+                this.duration = duration
+                if (actors.isNotEmpty()) this.actors = actors
+                if (!trailer.isNullOrBlank()) {
+                    this.trailers.add(TrailerData(trailer, null, false))
+                }
             }
         }
+        TmdbHelper.enrich(response, !isSeries)
+        return response
     }
+
+    private fun parseDuration(text: String?): Int? {
+        if (text.isNullOrBlank()) return null
+        Regex("""(\d+)\s*(?:j|jam|h)\s*(\d+)\s*(?:m|menit|min)""", RegexOption.IGNORE_CASE)
+            .find(text)?.let {
+                val total = (it.groupValues[1].toIntOrNull() ?: 0) * 60 +
+                    (it.groupValues[2].toIntOrNull() ?: 0)
+                if (total > 0) return total
+            }
+        Regex("""(\d+)\s*(?:menit|min)\b""", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?.takeIf { it in 1..1000 }?.let { return it }
+        return null
+    }
+
+    private fun isAbyssUrl(url: String): Boolean =
+        url.contains("playhydrax.com") || url.contains("abyssplayer.com") ||
+            url.contains("superplayer.my.id")
 
     private fun extractSeasonsFromHtml(html: String, seriesSlug: String): List<Episode> {
         val pushRegex = Regex("""self\.__next_f\.push\(\[1,"([\s\S]*?)"\]\)""")
@@ -304,20 +411,24 @@ class PusatFilm : MainAPI() {
         val directShare = embedFromData?.let { Regex("""kotakajaib\.me/(?:embed|file)/([a-zA-Z0-9_-]+)""").find(it)?.groupValues?.getOrNull(1) }
         val refererUrl = data.substringBefore("#")
 
+        // foundAny hanya true bila callback benar-benar terpanggil.
         var foundAny = false
+        val counting: (ExtractorLink) -> Unit = { link ->
+            foundAny = true
+            callback(link)
+        }
         if (!directShare.isNullOrBlank()) {
-            extractKotakAjaib(directShare, refererUrl, subtitleCallback) { link ->
-                foundAny = true
-                callback(link)
+            extractKotakAjaib(directShare, refererUrl, subtitleCallback, counting)
+            if (foundAny) return true
+        } else if (!embedFromData.isNullOrBlank() &&
+            !embedFromData.contains("youtube.com") && !embedFromData.contains("youtu.be")
+        ) {
+            if (isAbyssUrl(embedFromData)) {
+                extractAbyss(embedFromData, refererUrl, subtitleCallback, counting)
+            } else {
+                loadExtractor(embedFromData, refererUrl, subtitleCallback, counting)
             }
             if (foundAny) return true
-        } else if (!embedFromData.isNullOrBlank()) {
-            if (embedFromData.contains("playhydrax.com") || embedFromData.contains("abyssplayer.com")) {
-                if (extractAbyss(embedFromData, refererUrl, subtitleCallback, callback)) return true
-            } else {
-                loadExtractor(embedFromData, refererUrl, subtitleCallback, callback)
-                return true
-            }
         }
 
         val pageText = try {
@@ -340,7 +451,7 @@ class PusatFilm : MainAPI() {
         }
 
         for (share in shares) {
-            extractKotakAjaib(share, refererUrl, subtitleCallback, callback)
+            extractKotakAjaib(share, refererUrl, subtitleCallback, counting)
         }
 
         if (shares.isEmpty() && activeShare.isNullOrBlank()) {
@@ -356,21 +467,30 @@ class PusatFilm : MainAPI() {
                             refererUrl,
                             headers = mapOf(
                                 "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-                                "Next-Action" to "60a2b66e983b238072e46c78cb7ec6ecf3696283d1",
+                                // Hash Next-Action berotasi tiap deploy situs;
+                                // bila jalur ini berhenti bekerja, perbarui hash ini.
+                                "Next-Action" to "60b2a01e6536931e48e18f6d889ea3e4e5c17fef89",
                                 "Content-Type" to "application/json",
                                 "Accept" to "text/x-component"
                             ),
                             json = JsonAsString(actionPayload)
                         ).text
-                        val actionEmbed = Regex(""""embedUrl"\s*:\s*"([^"]+)"""").find(actionRes)?.groupValues?.getOrNull(1)
+                        // reason signed-out berarti server menolak sesi:
+                        // gagal jujur, jangan pura-pura dapat tautan.
+                        val signedOut = actionRes.contains("signed-out") ||
+                            Regex(""""reason"\s*:\s*"signed""").containsMatchIn(actionRes)
+                        val actionEmbed = if (signedOut) null else
+                            Regex(""""embedUrl"\s*:\s*"([^"]+)"""").find(actionRes)?.groupValues?.getOrNull(1)
                         if (!actionEmbed.isNullOrBlank()) {
                             val actionShare = Regex("""kotakajaib\.me/(?:embed|file)/([a-zA-Z0-9_-]+)""").find(actionEmbed)?.groupValues?.getOrNull(1)
                             if (!actionShare.isNullOrBlank()) {
-                                extractKotakAjaib(actionShare, refererUrl, subtitleCallback, callback)
-                            } else if (actionEmbed.contains("playhydrax.com") || actionEmbed.contains("abyssplayer.com")) {
-                                extractAbyss(actionEmbed, refererUrl, subtitleCallback, callback)
-                            } else {
-                                loadExtractor(actionEmbed, refererUrl, subtitleCallback, callback)
+                                extractKotakAjaib(actionShare, refererUrl, subtitleCallback, counting)
+                            } else if (isAbyssUrl(actionEmbed)) {
+                                extractAbyss(actionEmbed, refererUrl, subtitleCallback, counting)
+                            } else if (!actionEmbed.contains("youtube.com") &&
+                                !actionEmbed.contains("youtu.be")
+                            ) {
+                                loadExtractor(actionEmbed, refererUrl, subtitleCallback, counting)
                             }
                         }
                     } catch (_: Exception) {}
@@ -380,19 +500,22 @@ class PusatFilm : MainAPI() {
 
         val otherEmbeds = Regex("""["']embedUrl["']:\s*["'](https?://[^"']+)["']""").findAll(unescaped)
             .map { it.groupValues[1] }
-            .filter { !it.contains("kotakajaib.me") }
+            .filter {
+                !it.contains("kotakajaib.me") &&
+                    !it.contains("youtube.com") && !it.contains("youtu.be")
+            }
             .distinct()
             .toList()
 
         for (otherEmbed in otherEmbeds) {
-            if (otherEmbed.contains("playhydrax.com") || otherEmbed.contains("abyssplayer.com")) {
-                extractAbyss(otherEmbed, refererUrl, subtitleCallback, callback)
+            if (isAbyssUrl(otherEmbed)) {
+                extractAbyss(otherEmbed, refererUrl, subtitleCallback, counting)
             } else {
-                loadExtractor(otherEmbed, refererUrl, subtitleCallback, callback)
+                loadExtractor(otherEmbed, refererUrl, subtitleCallback, counting)
             }
         }
 
-        return true
+        return foundAny
     }
 
     private suspend fun extractKotakAjaib(
@@ -444,7 +567,7 @@ class PusatFilm : MainAPI() {
                         targetUrl = "https:$targetUrl"
                     }
 
-                    if (targetUrl.contains("playhydrax.com") || targetUrl.contains("abyssplayer.com")) {
+                    if (isAbyssUrl(targetUrl)) {
                         extractAbyss(targetUrl, embedUrl, subtitleCallback, callback)
                     } else {
                         loadExtractor(targetUrl, embedUrl, subtitleCallback, callback)
@@ -491,6 +614,7 @@ class PusatFilm : MainAPI() {
             val result = decJson.optJSONObject("result") ?: return false
             val sources = result.optJSONArray("sources") ?: return false
 
+            var found = false
             for (i in 0 until sources.length()) {
                 val srcObj = sources.optJSONObject(i) ?: continue
                 if (!srcObj.optBoolean("status", true)) continue
@@ -505,6 +629,7 @@ class PusatFilm : MainAPI() {
                     type.equals("Origin", true) -> Qualities.P1080.value
                     else -> Qualities.Unknown.value
                 }
+                found = true
                 callback(
                     newExtractorLink(
                         "HydraX",
@@ -518,7 +643,7 @@ class PusatFilm : MainAPI() {
                     }
                 )
             }
-            true
+            found
         } catch (_: Exception) {
             false
         }

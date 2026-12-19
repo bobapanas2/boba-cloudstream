@@ -8,6 +8,7 @@ import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.json.JSONObject
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 class GfyMultimedx : MainAPI() {
@@ -39,10 +40,10 @@ class GfyMultimedx : MainAPI() {
         }
     }
 
+    // /film, /serial, dan /anime redirect ke home, jadi tidak dipakai
+    // sebagai seksi. Home sendiri adalah daftar film terbaru.
     override val mainPage = mainPageOf(
-        "$mainUrl/film" to "Film Terbaru",
-        "$mainUrl/serial" to "Serial TV",
-        "$mainUrl/anime" to "Anime",
+        "$mainUrl/" to "Film Terbaru",
         "$mainUrl/genre/action" to "Action",
         "$mainUrl/genre/horror" to "Horor",
         "$mainUrl/genre/drama" to "Drama",
@@ -51,10 +52,25 @@ class GfyMultimedx : MainAPI() {
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val url = if (page <= 1) request.data else "${request.data}?page=$page"
+        val items = fetchSectionItems(request.data, page)
+        if (page > 1 && items.isNotEmpty()) {
+            // Situs bisa mengabaikan ?page= dan mengembalikan halaman
+            // pertama lagi; kalau isinya sama, anggap sudah habis
+            // supaya pagination tidak mengulang kartu yang sama.
+            val firstPageUrls = fetchSectionItems(request.data, 1).map { it.url }.toSet()
+            if (items.all { it.url in firstPageUrls }) {
+                return newHomePageResponse(request.name, emptyList(), hasNext = false)
+            }
+        }
+        return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
+    }
+
+    private suspend fun fetchSectionItems(sectionUrl: String, page: Int): List<SearchResponse> {
+        val url = if (page <= 1) sectionUrl else "$sectionUrl?page=$page"
         val doc = app.get(url, headers = headers).document
-        val items = doc.select("a.web-media-link, a[href*='/film/']").mapNotNull { toSearchResponse(it) }
-        return newHomePageResponse(request.name, items)
+        return doc.select("a.web-media-link, a[href*='/film/']")
+            .mapNotNull { toSearchResponse(it) }
+            .distinctBy { it.url }
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
@@ -84,14 +100,27 @@ class GfyMultimedx : MainAPI() {
         val title = cleanTitle(rawTitle)
         if (title.isBlank()) return null
 
-        val poster = element.attr("data-web-backdrop").ifBlank { null }
-            ?: element.selectFirst("img")?.let { it.attr("src").ifBlank { it.attr("data-src") } }
+        // Poster potret dari <img> dulu; backdrop hanya cadangan bila
+        // tidak ada img (SearchResponse tidak punya backgroundPosterUrl).
+        val poster = element.selectFirst("img")
+            ?.let { it.attr("src").ifBlank { it.attr("data-src") } }
+            ?.ifBlank { null }?.let { fixUrlNull(it) }
+            ?: element.attr("data-web-backdrop").ifBlank { null }?.let { fixUrlNull(it) }
 
+        // Rating/tahun dari meta kartu, mis. "★ 4.9 · 2026 · 109m";
+        // teks kartu jadi cadangan bila atribut meta kosong.
         val meta = element.attr("data-web-meta")
+        val cardText = element.text()
         val score = Regex("""★\s*([0-9.]+)""").find(meta)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+            ?: Regex("""★\s*([0-9.]+)""").find(cardText)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
         val year = Regex("""\b(19\d{2}|20\d{2})\b""").find(meta)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: Regex("""★[^·]*·\s*(19\d{2}|20\d{2})\b""").find(cardText)?.groupValues?.getOrNull(1)?.toIntOrNull()
 
+        val kind = element.attr("data-kind").lowercase()
         val tvType = when {
+            kind.contains("anime") -> TvType.Anime
+            kind.contains("serial") || kind.contains("series") || kind == "tv" -> TvType.TvSeries
+            kind.contains("movie") || kind.contains("film") -> TvType.Movie
             meta.contains("Serial", ignoreCase = true) -> TvType.TvSeries
             meta.contains("Anime", ignoreCase = true) -> TvType.Anime
             else -> TvType.Movie
@@ -116,11 +145,31 @@ class GfyMultimedx : MainAPI() {
         }
     }
 
+    /**
+     * Detail/episode tanpa sesi login di-redirect ke home. Kenali dari
+     * URL akhir yang jadi home, atau halaman home (h1 nama situs tanpa
+     * penanda detail apa pun), supaya home tidak di-parse sebagai detail.
+     */
+    private fun isRedirectedHome(requestedUrl: String, finalUrl: String, doc: Document): Boolean {
+        fun pathOf(u: String) = u.substringBefore('?').substringBefore('#')
+            .removePrefix(mainUrl).trimEnd('/')
+        val requestedPath = pathOf(requestedUrl)
+        if (requestedPath.isEmpty()) return false
+        if (pathOf(finalUrl).isEmpty()) return true
+        val h1 = doc.selectFirst("h1")?.text()?.trim().orEmpty()
+        val hasDetailMarkers = doc.selectFirst(
+            "[data-web-trailer], video, .web-media-poster, a[href*='/season-'][href*='/episode-']"
+        ) != null
+        return !hasDetailMarkers && h1.contains("GfyMultimedx", ignoreCase = true)
+    }
+
     override suspend fun load(url: String): LoadResponse {
         val reqHeaders = getAuthHeaders()
-        val doc = app.get(url, headers = reqHeaders).document
+        val resp = app.get(url, headers = reqHeaders)
+        val doc = resp.document
 
-        if (doc.select("form[data-traffic-verification]").isNotEmpty() ||
+        if (isRedirectedHome(url, resp.url, doc) ||
+            doc.select("form[data-traffic-verification]").isNotEmpty() ||
             doc.title().contains("Akun", ignoreCase = true) ||
             doc.location().contains("/akun/masuk")
         ) {
@@ -139,7 +188,17 @@ class GfyMultimedx : MainAPI() {
         val plot = doc.selectFirst("meta[property='og:description']")?.attr("content")?.trim()
             ?: doc.selectFirst(".synopsis, p")?.text()?.trim()
 
-        val year = Regex("""\b(19\d{2}|20\d{2})\b""").find(doc.text())?.groupValues?.getOrNull(1)?.toIntOrNull()
+        // Tahun hanya dari area metadata/judul (meta kartu "★ .. · 2026 · .."
+        // atau "(2026)" di judul); regex tahun pertama seluruh halaman
+        // gampang menangkap tahun dari rekomendasi/footer.
+        // Kartu rekomendasi juga membawa data-web-meta (tahun film lain),
+        // jadi hanya elemen meta non-link pertama yang dipakai.
+        val metaArea = doc.select("[data-web-meta]:not(a)").firstOrNull()
+            ?.let { it.attr("data-web-meta") + " " + it.text() }
+            ?: doc.selectFirst(".web-media-meta, .detail-meta, .movie-meta")?.text()
+            ?: ""
+        val year = Regex("""\b(19\d{2}|20\d{2})\b""").find(metaArea)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: Regex("""\((19\d{2}|20\d{2})\)""").find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
         val tags = doc.select("a[href*='/genre/']").map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
 
         val trailerUrl = doc.selectFirst("[data-web-trailer]")?.attr("data-web-trailer")?.ifBlank { null }?.let {
@@ -149,7 +208,7 @@ class GfyMultimedx : MainAPI() {
         val epLinks = doc.select("a[href*='/season-'][href*='/episode-']")
         val isSeries = epLinks.isNotEmpty() || url.contains("/serial")
 
-        return if (isSeries) {
+        val response = if (isSeries) {
             val episodes = epLinks.mapIndexedNotNull { index, a ->
                 val epUrl = fixUrlNull(a.attr("href")) ?: return@mapIndexedNotNull null
                 val epText = a.text().trim().replace(Regex("""\s+"""), " ")
@@ -186,6 +245,7 @@ class GfyMultimedx : MainAPI() {
                 this.plot = plot
                 this.year = year
                 this.tags = tags
+                trailerUrl?.let { trailers.add(TrailerData(it, null, false)) }
             }
         } else {
             newMovieLoadResponse(title, url, TvType.Movie, url) {
@@ -193,8 +253,11 @@ class GfyMultimedx : MainAPI() {
                 this.plot = plot
                 this.year = year
                 this.tags = tags
+                trailerUrl?.let { trailers.add(TrailerData(it, null, false)) }
             }
         }
+        TmdbHelper.enrich(response, isMovie = !isSeries)
+        return response
     }
 
     override suspend fun loadLinks(
@@ -207,7 +270,8 @@ class GfyMultimedx : MainAPI() {
         val pageResp = app.get(data, headers = reqHeaders)
         val doc = pageResp.document
 
-        if (doc.select("form[data-traffic-verification]").isNotEmpty() ||
+        if (isRedirectedHome(data, pageResp.url, doc) ||
+            doc.select("form[data-traffic-verification]").isNotEmpty() ||
             doc.title().contains("Akun", ignoreCase = true) ||
             pageResp.url.contains("/akun/masuk")
         ) {

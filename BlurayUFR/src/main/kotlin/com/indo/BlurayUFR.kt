@@ -59,9 +59,23 @@ class BlurayUFR : MainAPI() {
     private fun cleanTitle(rawTitle: String): String {
         return rawTitle
             .replace(Regex("""^Permalink to:\s*""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\[Add Episode\s*\d+\]""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s*Sub(?:title)?\s*Indo(?:nesia)?.*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*\(\d{4}\)"""), "")
+            .replace(
+                Regex(
+                    """\b(?:BluRay|WEB-?DL|WEBRip|HDRip|HDTV|DVDRip|CAM|HDTS)\b""",
+                    RegexOption.IGNORE_CASE
+                ), ""
+            )
+            .replace(Regex("""\s+"""), " ")
+            .trim(' ', '-', ':', '|')
             .trim()
     }
+
+    private fun looksLikeSeriesTitle(rawTitle: String): Boolean =
+        Regex("""(?i)\bseason\s*\d+\b|\beps?(?:isode)?\s*\d+\b|\bS\d{1,2}\s*E\d{1,3}\b""")
+            .containsMatchIn(rawTitle)
 
     private fun toSearchResponse(element: Element): SearchResponse? {
         val linkEl = element.selectFirst("h2.entry-title a, .content-thumbnail a, a[href]") ?: return null
@@ -79,10 +93,14 @@ class BlurayUFR : MainAPI() {
         }
 
         val score = element.selectFirst(".gmr-rating-item")?.text()?.trim()?.toDoubleOrNull()
-        val year = Regex("""\((\d{4})\)""").find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        // Tahun dari judul mentah; judul tampil sudah dibersihkan.
+        val year = Regex("""\((\d{4})\)""").find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
         val qualityText = element.selectFirst(".gmr-quality-item a, .gmr-quality-item")?.text()?.trim()
 
-        val isSeries = href.contains("/tv/") || href.contains("/eps/") || element.selectFirst(".gmr-numbeps") != null
+        val isSeries = href.contains("/tv/") || href.contains("/eps/") ||
+            element.selectFirst(".gmr-numbeps") != null ||
+            element.selectFirst("a[href*='tv-series']") != null ||
+            looksLikeSeriesTitle(rawTitle)
 
         return if (isSeries) {
             newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
@@ -112,32 +130,101 @@ class BlurayUFR : MainAPI() {
             cleanPoster(fixUrlNull(img.attr("src").ifBlank { img.attr("data-src") }))
         } ?: doc.selectFirst("meta[property='og:image']")?.attr("content")?.let { cleanPoster(it) }
 
+        // Saring paragraf shortcode/JS yang bocor ke sinopsis.
         val plot = doc.select(".entry-content p")
             .map { it.text().trim() }
-            .firstOrNull { it.isNotBlank() && !it.startsWith("Download ", ignoreCase = true) }
+            .firstOrNull {
+                it.isNotBlank() &&
+                    !it.startsWith("Download ", ignoreCase = true) &&
+                    !it.contains("[restab", ignoreCase = true) &&
+                    !it.contains("[/", ignoreCase = false) &&
+                    !Regex("""\[/?[a-zA-Z][^\]]*\]""").containsMatchIn(it) &&
+                    !it.contains("function(") && !it.contains("jQuery") &&
+                    !it.startsWith("var ")
+            }
             ?: doc.selectFirst("meta[property='og:description']")?.attr("content")?.trim()
 
         val score = doc.selectFirst("[itemprop='ratingValue']")?.text()?.trim()?.toDoubleOrNull()
 
-        val year = doc.selectFirst(".gmr-moviedata time, .gmr-moviedata a[href*='/year/']")?.text()?.let {
-            Regex("""(\d{4})""").find(it)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        } ?: Regex("""\((\d{4})\)""").find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        // Tahun dari tautan /year/ didahulukan: elemen time bisa berisi
+        // tanggal posting (Tulsa King 2022 terbaca 2026). Tahun salah
+        // membuat pencocokan TMDB menempel film lain.
+        val year = doc.selectFirst(".gmr-moviedata a[href*='/year/'], a[href*='/year/']")
+            ?.let { a ->
+                Regex("""(\d{4})""").find(a.attr("href"))?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: Regex("""(\d{4})""").find(a.text())?.groupValues?.getOrNull(1)?.toIntOrNull()
+            }
+            ?: Regex("""\((\d{4})\)""").find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: doc.selectFirst(".gmr-moviedata time")?.text()?.let {
+                Regex("""(\d{4})""").find(it)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            }
 
-        val tags = doc.select(".gmr-moviedata a[href*='/genre/']")
+        val rawTags = doc.select(".gmr-moviedata a[href*='/genre/']")
             .map { it.text().trim() }
             .filter { it.isNotBlank() }
             .distinct()
+        // Buang label rak situs, bukan genre sungguhan.
+        val tags = rawTags.filterNot {
+            it.equals("Box Office", ignoreCase = true) ||
+                it.startsWith("Film Tahun", ignoreCase = true) ||
+                it.equals("TV", ignoreCase = true) ||
+                it.startsWith("TV ", ignoreCase = true)
+        }
+
+        // Durasi, sutradara, pemeran dari blok .gmr-moviedata.
+        val movieData = doc.select(".gmr-moviedata")
+        val duration = movieData.map { it.text() }.firstNotNullOfOrNull { text ->
+            if (!Regex("""(?i)durasi|duration|runtime""").containsMatchIn(text)) null
+            else parseDuration(text)
+        } ?: parseDuration(movieData.text())
+        val directorNames = doc.select(
+            ".gmr-moviedata a[href*='/director/'], .gmr-moviedata [itemprop='director'] a"
+        ).map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
+        val castNames = doc.select(
+            ".gmr-moviedata a[href*='/cast/'], .gmr-moviedata a[href*='/actor/'], " +
+                ".gmr-moviedata [itemprop='actors'] a, .gmr-moviedata [itemprop='actor'] a"
+        ).map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
+        val actors = (castNames.map { ActorData(actor = Actor(it, null), roleString = null) } +
+            directorNames.filter { it !in castNames }
+                .map { ActorData(actor = Actor(it, null), roleString = "Sutradara") })
+
+        val trailer = doc.selectFirst("a.gmr-trailer-popup[href], a[href*='youtube.com/watch']")
+            ?.attr("href")?.ifBlank { null }
+            ?: doc.selectFirst("iframe[src*='youtube.com/embed/'], iframe[src*='youtube-nocookie.com/embed/']")
+                ?.attr("src")?.let { src ->
+                    Regex("""embed/([A-Za-z0-9_-]{6,})""").find(src)?.groupValues?.getOrNull(1)
+                        ?.let { "https://www.youtube.com/watch?v=$it" }
+                }
 
         val recommendations = doc.select("article.item, .gmr-related-post article")
             .mapNotNull { toSearchResponse(it) }
 
         val episodeElements = doc.select(".gmr-listseries a[href*='/eps/']")
-        val isSeries = url.contains("/tv/") || url.contains("/eps/") || episodeElements.isNotEmpty()
+        // Tab restab gaya lama: label "Eps N" tanpa tautan episode.
+        val restabTabs = doc.select(
+            ".restab a, .restab li, [class*='restab'] a, [class*='restab'] li, " +
+                ".muvipro-player-tabs a, .gmr-player-tabs a"
+        ).map { it.text().trim() }
+            .filter { Regex("""(?i)\beps?(?:isode)?\s*\d+""").containsMatchIn(it) }
+            .distinct()
+        val titleSeason = Regex("""(?i)season\s*(\d+)""").find(rawTitle)
+            ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
+        val titleEpisode = Regex("""(?i)\beps?(?:isode)?\s*(\d+)""").find(rawTitle)
+            ?.groupValues?.getOrNull(1)?.toIntOrNull()
+        // Series gaya lama: judul Season/Eps, genre tv-series, tab restab.
+        val isSeries = url.contains("/tv/") || url.contains("/eps/") ||
+            episodeElements.isNotEmpty() || restabTabs.isNotEmpty() ||
+            looksLikeSeriesTitle(rawTitle) ||
+            rawTags.any { it.contains("tv series", ignoreCase = true) } ||
+            doc.selectFirst("a[href*='tv-series']") != null
 
-        return if (isSeries) {
+        val response = if (isSeries) {
             val episodes = episodeElements.mapIndexedNotNull { index, epEl ->
                 val epUrl = fixUrlNull(epEl.attr("href")) ?: return@mapIndexedNotNull null
-                val epName = epEl.text().trim().ifBlank { "Episode ${index + 1}" }
+                // Nama episode asli bila ada, bukan sekadar nomor.
+                val epName = cleanTitle(
+                    epEl.attr("title").trim().ifBlank { epEl.text().trim() }
+                ).ifBlank { "Episode ${index + 1}" }
 
                 val sMatch = Regex("""S(\d+)\s*Eps?\s*(\d+)""", RegexOption.IGNORE_CASE).find(epName)
                 val eMatch = Regex("""Eps(?:isode)?\s*(\d+)""", RegexOption.IGNORE_CASE).find(epName)
@@ -157,13 +244,27 @@ class BlurayUFR : MainAPI() {
                     this.episode = epNum
                 }
             }.ifEmpty {
-                listOf(
-                    newEpisode(url) {
-                        this.name = "Episode 1"
-                        this.season = 1
-                        this.episode = 1
+                if (restabTabs.isNotEmpty()) {
+                    // Tiap tab memutar dari halaman yang sama; loadLinks
+                    // mengumpulkan semua iframe di halaman ini.
+                    restabTabs.mapIndexed { index, label ->
+                        val epNum = Regex("""(?i)eps?(?:isode)?\s*(\d+)""").find(label)
+                            ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: (index + 1)
+                        newEpisode(url) {
+                            this.name = cleanTitle(label).ifBlank { "Episode $epNum" }
+                            this.season = titleSeason
+                            this.episode = epNum
+                        }
                     }
-                )
+                } else {
+                    listOf(
+                        newEpisode(url) {
+                            this.name = "Episode ${titleEpisode ?: 1}"
+                            this.season = titleSeason
+                            this.episode = titleEpisode ?: 1
+                        }
+                    )
+                }
             }
 
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
@@ -172,6 +273,11 @@ class BlurayUFR : MainAPI() {
                 this.year = year
                 this.tags = tags
                 this.recommendations = recommendations
+                this.duration = duration
+                if (actors.isNotEmpty()) this.actors = actors
+                if (!trailer.isNullOrBlank()) {
+                    this.trailers.add(TrailerData(trailer, null, false))
+                }
                 score?.let { this.score = Score.from10(it) }
             }
         } else {
@@ -181,9 +287,31 @@ class BlurayUFR : MainAPI() {
                 this.year = year
                 this.tags = tags
                 this.recommendations = recommendations
+                this.duration = duration
+                if (actors.isNotEmpty()) this.actors = actors
+                if (!trailer.isNullOrBlank()) {
+                    this.trailers.add(TrailerData(trailer, null, false))
+                }
                 score?.let { this.score = Score.from10(it) }
             }
         }
+        // Backdrop diisi TmdbHelper bila cocok ketat.
+        TmdbHelper.enrich(response, !isSeries)
+        return response
+    }
+
+    private fun parseDuration(text: String?): Int? {
+        if (text.isNullOrBlank()) return null
+        Regex("""(\d+)\s*(?:h|jam)\s*(\d+)\s*(?:m|min|menit)""", RegexOption.IGNORE_CASE)
+            .find(text)?.let {
+                val total = (it.groupValues[1].toIntOrNull() ?: 0) * 60 +
+                    (it.groupValues[2].toIntOrNull() ?: 0)
+                if (total > 0) return total
+            }
+        Regex("""(\d+)\s*(?:min|menit)\b""", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?.takeIf { it in 1..1000 }?.let { return it }
+        return null
     }
 
     private fun sanitizeAbyssPayload(enc: String): String? {
@@ -266,6 +394,25 @@ class BlurayUFR : MainAPI() {
         }
     }
 
+    private suspend fun decAbyss(enc: String): JSONObject? {
+        return try {
+            val decRes = app.post(
+                "https://enc-dec.app/api/dec-abyss",
+                headers = mapOf(
+                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
+                    "Content-Type" to "application/json",
+                    "Origin" to "https://playhydrax.com",
+                    "Referer" to "https://playhydrax.com/"
+                ),
+                json = JsonAsString(JSONObject().put("text", enc).toString())
+            ).text
+            val decJson = JSONObject(decRes)
+            if (decJson.optInt("status") != 200) null else decJson.optJSONObject("result")
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private suspend fun extractAbyss(
         embedUrl: String,
         refererUrl: String,
@@ -281,41 +428,17 @@ class BlurayUFR : MainAPI() {
                 )
             ).text
 
-            val enc = Regex("""const\s+datas\s*=\s*"([^"]*)"""").find(areq)?.groupValues?.getOrNull(1) ?: return false
+            val enc = Regex("""(?:const|var|let)\s+datas\s*=\s*["']([^"']*)["']""")
+                .find(areq)?.groupValues?.getOrNull(1) ?: return false
 
             extractAbyssSubtitles(enc, subtitleCallback)
 
-            val jsonPayload = JSONObject().put("text", enc).toString()
-            var decRes = app.post(
-                "https://enc-dec.app/api/dec-abyss",
-                headers = mapOf(
-                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-                    "Content-Type" to "application/json",
-                    "Origin" to "https://playhydrax.com",
-                    "Referer" to "https://playhydrax.com/"
-                ),
-                json = JsonAsString(jsonPayload)
-            ).text
-
-            var decJson = JSONObject(decRes)
-            var result = decJson.optJSONObject("result")
-            if (result == null || decJson.optInt("status") != 200) {
+            // enc-dec kadang gagal sesaat: coba ulang 1x, lalu payload
+            // yang dibersihkan sebagai jalan terakhir.
+            var result = decAbyss(enc) ?: decAbyss(enc)
+            if (result == null) {
                 val sanitizedEnc = sanitizeAbyssPayload(enc)
-                if (sanitizedEnc != null) {
-                    val sanitizedPayload = JSONObject().put("text", sanitizedEnc).toString()
-                    decRes = app.post(
-                        "https://enc-dec.app/api/dec-abyss",
-                        headers = mapOf(
-                            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-                            "Content-Type" to "application/json",
-                            "Origin" to "https://playhydrax.com",
-                            "Referer" to "https://playhydrax.com/"
-                        ),
-                        json = JsonAsString(sanitizedPayload)
-                    ).text
-                    decJson = JSONObject(decRes)
-                    result = decJson.optJSONObject("result")
-                }
+                if (sanitizedEnc != null) result = decAbyss(sanitizedEnc)
             }
 
             if (result == null) return false
@@ -369,12 +492,22 @@ class BlurayUFR : MainAPI() {
     ): Boolean {
         val doc = app.get(data, headers = headers).document
 
+        // Semua iframe kecuali YouTube (trailer) dan placeholder
+        // embedwish kosong; dedupe lewat set.
         val iframeUrls = mutableSetOf<String>()
 
-        doc.select(".gmr-embed-responsive iframe, iframe[src*='abyss'], iframe[src*='hydrax']").forEach { iframe ->
-            val src = iframe.attr("src").ifBlank { iframe.attr("data-src") }
-            fixUrlNull(src)?.let { iframeUrls.add(it) }
+        fun collectIframes(document: org.jsoup.nodes.Document) {
+            document.select("iframe[src], iframe[data-src]").forEach { iframe ->
+                val src = iframe.attr("src").ifBlank { iframe.attr("data-src") }
+                val fixed = fixUrlNull(src) ?: return@forEach
+                if (fixed.contains("youtube.com") || fixed.contains("youtu.be")) return@forEach
+                if (fixed.contains("embedwish.com/e/#") || fixed.contains("/e/#.html")) return@forEach
+                if (!fixed.startsWith("http")) return@forEach
+                iframeUrls.add(fixed)
+            }
         }
+
+        collectIframes(doc)
 
         val tabLinks = doc.select(".muvipro-player-tabs a[href*='player=']")
             .mapNotNull { fixUrlNull(it.attr("href")) }
@@ -383,25 +516,25 @@ class BlurayUFR : MainAPI() {
         for (tabUrl in tabLinks) {
             if (tabUrl == data) continue
             try {
-                val tabDoc = app.get(tabUrl, headers = headers).document
-                tabDoc.select(".gmr-embed-responsive iframe, iframe[src*='abyss'], iframe[src*='hydrax']").forEach { iframe ->
-                    val src = iframe.attr("src").ifBlank { iframe.attr("data-src") }
-                    fixUrlNull(src)?.let { iframeUrls.add(it) }
-                }
+                collectIframes(app.get(tabUrl, headers = headers).document)
             } catch (_: Exception) {
             }
         }
 
+        // foundAny hanya true bila callback benar-benar terpanggil.
         var foundAny = false
+        val counting: (ExtractorLink) -> Unit = { link ->
+            foundAny = true
+            callback(link)
+        }
         for (embedUrl in iframeUrls) {
-            if (embedUrl.contains("abyssplayer") || embedUrl.contains("hydrax") || embedUrl.contains("abysscdn")) {
-                if (extractAbyss(embedUrl, data, subtitleCallback, callback)) {
-                    foundAny = true
-                }
+            if (embedUrl.contains("abyssplayer") || embedUrl.contains("hydrax") ||
+                embedUrl.contains("abysscdn") || embedUrl.contains("superplayer.my.id")
+            ) {
+                extractAbyss(embedUrl, data, subtitleCallback, counting)
             } else {
-                if (loadExtractor(embedUrl, data, subtitleCallback, callback)) {
-                    foundAny = true
-                }
+                // boosterx, embedwish, dan host lain lewat extractor bawaan.
+                loadExtractor(embedUrl, data, subtitleCallback, counting)
             }
         }
 

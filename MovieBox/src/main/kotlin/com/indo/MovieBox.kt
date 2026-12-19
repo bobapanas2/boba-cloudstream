@@ -6,6 +6,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.nicehttp.JsonAsString
+import org.json.JSONObject
 import java.security.MessageDigest
 
 class MovieBox : MainAPI() {
@@ -87,9 +88,11 @@ class MovieBox : MainAPI() {
         return url.substringBefore("?").substringAfterLast("/")
     }
 
-    private fun toTvType(subjectType: Int?): TvType = when (subjectType) {
-        2 -> TvType.Anime
-        3 -> TvType.TvSeries
+    // subjectType 2 adalah series biasa, bukan anime. Label Anime hanya
+    // bila genre-nya memang mengandung Anime.
+    private fun toTvType(subjectType: Int?, genre: String? = null): TvType = when {
+        genre?.contains("Anime", ignoreCase = true) == true -> TvType.Anime
+        subjectType == 2 || subjectType == 3 -> TvType.TvSeries
         else -> TvType.Movie
     }
 
@@ -113,22 +116,31 @@ class MovieBox : MainAPI() {
         val path = s["detailPath"]?.toString()?.ifBlank { null } ?: return null
         val title = s["title"]?.toString()?.ifBlank { null } ?: return null
         val subjectType = toInt(s["subjectType"])
-        val tvType = toTvType(subjectType)
+        // Field yang sama dengan yang dibaca di detail: genre untuk label
+        // Anime, releaseDate untuk tahun kartu. (SearchResponse tidak punya
+        // field genre/tags, jadi genre kartu hanya dipakai untuk label itu;
+        // tags lengkap tampil di detail.)
+        val genre = s["genre"]?.toString()
+        val tvType = toTvType(subjectType, genre)
         val cover = (s["cover"] as? Map<*, *>)?.get("url")?.toString()
         val imdbRating = s["imdbRatingValue"]?.toString()?.toDoubleOrNull()
+        val year = s["releaseDate"]?.toString()?.take(4)?.toIntOrNull()
 
         return when (tvType) {
             TvType.TvSeries -> newTvSeriesSearchResponse(title, "$mainUrl/moviesDetail/$path", TvType.TvSeries) {
                 this.posterUrl = cover
                 this.score = Score.from10(imdbRating)
+                this.year = year
             }
             TvType.Anime -> newAnimeSearchResponse(title, "$mainUrl/moviesDetail/$path", TvType.Anime) {
                 this.posterUrl = cover
                 this.score = Score.from10(imdbRating)
+                this.year = year
             }
             else -> newMovieSearchResponse(title, "$mainUrl/moviesDetail/$path", TvType.Movie) {
                 this.posterUrl = cover
                 this.score = Score.from10(imdbRating)
+                this.year = year
             }
         }
     }
@@ -157,7 +169,14 @@ class MovieBox : MainAPI() {
             var hasMore = true
 
             while (page <= maxPages && hasMore) {
-                val body = """{"keyword":"$query","page":$page,"perPage":28,"subjectType":0}"""
+                // Encoder JSON sungguhan: query berisi kutip/backslash tidak
+                // boleh merusak body.
+                val body = JSONObject()
+                    .put("keyword", query)
+                    .put("page", page)
+                    .put("perPage", 28)
+                    .put("subjectType", 0)
+                    .toString()
                 val raw = app.post("$apiBase/wefeed-h5api-bff/subject/search", json = JsonAsString(body), headers = headers, referer = "$mainUrl/").text ?: ""
                 val root = tryParseJson<Map<String, Any?>>(raw)
                 val data = root?.get("data") as? Map<*, *> ?: break
@@ -199,11 +218,15 @@ class MovieBox : MainAPI() {
 
         val title = subject["title"]?.toString() ?: throw ErrorLoadingException("Title not found")
         val subjectId = subject["subjectId"]?.toString().orEmpty()
-        val tvType = toTvType(toInt(subject["subjectType"]))
         val imdbRating = subject["imdbRatingValue"]?.toString()?.toDoubleOrNull()
         val plot = subject["description"]?.toString()
         val poster = (subject["cover"] as? Map<*, *>)?.get("url")?.toString()
         val tags = subject["genre"]?.toString()?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }.orEmpty()
+        val tvType = toTvType(toInt(subject["subjectType"]), subject["genre"]?.toString())
+        // Catatan: nama field durasi/trailer/backdrop di respons detail API
+        // ini tidak terbukti dari kode parsing yang ada, jadi tidak ditebak.
+        // Ketiganya diisi TmdbHelper.enrich di bawah (pencocokan ketat,
+        // hanya field kosong).
         val year = subject["releaseDate"]?.toString()?.take(4)?.toIntOrNull()
         val dubs = (subject["dubs"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
 
@@ -239,26 +262,30 @@ class MovieBox : MainAPI() {
                 }
             }
 
-            return newTvSeriesLoadResponse(title, url, tvType, episodes) {
+            val response = newTvSeriesLoadResponse(title, url, tvType, episodes) {
                 this.posterUrl = poster
                 this.plot = plot
                 this.tags = tags
                 this.year = year
                 this.score = Score.from10(imdbRating)
             }
+            TmdbHelper.enrich(response, isMovie = false)
+            return response
         }
 
         val firstSeason = seasons.firstOrNull()
         val defaultSe = toInt(firstSeason?.get("se")) ?: 0
         val defaultEp = if ((toInt(firstSeason?.get("maxEp")) ?: 0) >= 1) 1 else 0
 
-        return newMovieLoadResponse(title, url, tvType, "$mainUrl/movies/$detailPath?id=$subjectId&type=/movie/detail&detailSe=$defaultSe&detailEp=$defaultEp&lang=en") {
+        val response = newMovieLoadResponse(title, url, tvType, "$mainUrl/movies/$detailPath?id=$subjectId&type=/movie/detail&detailSe=$defaultSe&detailEp=$defaultEp&lang=en") {
             this.posterUrl = poster
             this.plot = plot
             this.tags = tags
             this.year = year
             this.score = Score.from10(imdbRating)
         }
+        TmdbHelper.enrich(response, isMovie = true)
+        return response
     }
 
     override suspend fun loadLinks(
@@ -311,8 +338,14 @@ class MovieBox : MainAPI() {
                 tryConfigs.add(Pair("0", "0"))
             }
 
+            var dubFound = false
+            var captionStreamId: String? = null
+            var captionHeaders: Map<String, String>? = null
+
             for ((curSe, curEp) in tryConfigs) {
-                val spaReferer = "https://123movienow.cc/spa/videoPlayPage/movies/$detailPath?id=$dubId&type=/movie/detail&detailSe=$curSe&detailEp=$curEp&lang=en"
+                // Host SPA harus themoviebox.org: host lama ditolak
+                // 403 invalid region, host ini terbukti 200.
+                val spaReferer = "$mainUrl/spa/videoPlayPage/movies/$detailPath?id=$dubId&type=/movie/detail&detailSe=$curSe&detailEp=$curEp&lang=en"
                 val headers = mapOf(
                     "Accept" to "application/json",
                     "User-Agent" to USER_AGENT,
@@ -345,6 +378,8 @@ class MovieBox : MainAPI() {
                     val label = if (dubs.isNotEmpty()) "$dubName ${res ?: "Auto"}" else "${res ?: "Auto"}"
 
                     val q = when {
+                        (res ?: "").contains("2160") || u.contains("2160", true) -> Qualities.P2160.value
+                        (res ?: "").contains("1440") || u.contains("1440", true) -> Qualities.P1440.value
                         (res ?: "").contains("1080") || u.contains("1080", true) -> Qualities.P1080.value
                         (res ?: "").contains("720") || u.contains("720", true) -> Qualities.P720.value
                         (res ?: "").contains("480") || u.contains("480", true) -> Qualities.P480.value
@@ -354,28 +389,42 @@ class MovieBox : MainAPI() {
 
                     callback(newExtractorLink(name, label, u) {
                         this.quality = q
-                        this.referer = "https://123movienow.cc/"
+                        this.referer = "$mainUrl/"
                     })
                     found = true
-
-                    if (streamId != null) {
-                        val capRaw = app.get(
-                            "$apiBase/wefeed-h5api-bff/subject/caption?format=MP4&id=$streamId&subjectId=$dubId&detailPath=$detailPath",
-                            headers = headers
-                        ).text
-                        val capRoot = tryParseJson<Map<String, Any?>>(capRaw)
-                        val capData = capRoot?.get("data") as? Map<*, *>
-                        val captions = capData?.get("captions") as? List<*>
-                        captions?.forEach { cap ->
-                            val capMap = cap as? Map<*, *> ?: return@forEach
-                            val capUrl = capMap["url"]?.toString()?.takeIf { it.isNotBlank() } ?: return@forEach
-                            val capLang = capMap["lanName"]?.toString() ?: capMap["lan"]?.toString() ?: "Unknown"
-                            subtitleCallback(SubtitleFile(capLang, capUrl))
-                        }
+                    dubFound = true
+                    // Caption cukup diambil sekali per dub (bukan per stream):
+                    // simpan stream id pertama, ambil setelah loop stream.
+                    if (captionStreamId == null && streamId != null) {
+                        captionStreamId = streamId
+                        captionHeaders = headers
                     }
                 }
 
-                if (found) break
+                if (dubFound) break
+            }
+
+            val capStreamId = captionStreamId
+            if (dubFound && capStreamId != null) {
+                try {
+                    val capRaw = app.get(
+                        "$apiBase/wefeed-h5api-bff/subject/caption?format=MP4&id=$capStreamId&subjectId=$dubId&detailPath=$detailPath",
+                        headers = captionHeaders ?: baseHeaders
+                    ).text
+                    val capRoot = tryParseJson<Map<String, Any?>>(capRaw)
+                    val capData = capRoot?.get("data") as? Map<*, *>
+                    val captions = capData?.get("captions") as? List<*>
+                    val seenCaptions = mutableSetOf<String>()
+                    captions?.forEach { cap ->
+                        val capMap = cap as? Map<*, *> ?: return@forEach
+                        val capUrl = capMap["url"]?.toString()?.takeIf { it.isNotBlank() } ?: return@forEach
+                        if (!seenCaptions.add(capUrl)) return@forEach
+                        val capLang = capMap["lanName"]?.toString() ?: capMap["lan"]?.toString() ?: "Unknown"
+                        subtitleCallback(SubtitleFile(capLang, capUrl))
+                    }
+                } catch (_: Exception) {
+                    // Caption gagal tidak boleh menggagalkan link yang sudah dapat.
+                }
             }
         }
 

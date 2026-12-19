@@ -34,6 +34,7 @@
 - Film, series, dan drama Indonesia
 - Support multiple server
 - Download support
+- Metadata dilengkapi TMDB (poster, backdrop, sinopsis Indonesia, rating, pemeran, trailer) dengan pencocokan judul + tahun yang ketat
 - Gratis dan open source
 
 ---
@@ -64,6 +65,8 @@ https://raw.githubusercontent.com/bobapanas2/nonton-indo/builds/repo.json
 > ✅ **Stable**: sudah dites dan berjalan normal.
 >
 > ⚠️ **Development**: masih tahap pengembangan, sebagian server atau fitur mungkin belum jalan.
+>
+> ❌ **Mati**: situs/backend tidak merespons saat diaudit (19 Des 2026).
 
 
 ### Film & Series
@@ -73,15 +76,15 @@ https://raw.githubusercontent.com/bobapanas2/nonton-indo/builds/repo.json
 | <img src="https://www.google.com/s2/favicons?domain=arrowtv.net&sz=16" width="16" height="16"> ArrowTV | arrowtv.net | ⚠️ Development |
 | <img src="https://www.google.com/s2/favicons?domain=blurayufr.site&sz=16" width="16" height="16"> BlurayUFR | blurayufr.site | ✅ Stable |
 | <img src="https://www.google.com/s2/favicons?domain=gfymultimedx.online&sz=16" width="16" height="16"> GfyMultimedx | gfymultimedx.online | ⚠️ Butuh Akun OTP |
-| <img src="https://www.google.com/s2/favicons?domain=z3.idlixku.com&sz=16" width="16" height="16"> Idlix | z3.idlixku.com | ⚠️ Development |
-| <img src="https://www.google.com/s2/favicons?domain=server-1.layar.asia&sz=16" width="16" height="16"> LayarAsia | server-1.layar.asia | ✅ Stable |
-| <img src="https://www.google.com/s2/favicons?domain=tv9.nontondrama.my&sz=16" width="16" height="16"> LK21 | tv9.nontondrama.my | ✅ Stable |
+| <img src="https://www.google.com/s2/favicons?domain=z4.idlixku.com&sz=16" width="16" height="16"> Idlix | z4.idlixku.com | ⚠️ Development |
+| <img src="https://www.google.com/s2/favicons?domain=server-2.layar.asia&sz=16" width="16" height="16"> LayarAsia | server-2.layar.asia | ⚠️ Development |
+| <img src="https://www.google.com/s2/favicons?domain=tv1.nontondrama.vip&sz=16" width="16" height="16"> LK21 | tv1.nontondrama.vip / tv13.lk21official.cc | ⚠️ Development |
 | <img src="https://www.google.com/s2/favicons?domain=themoviebox.org&sz=16" width="16" height="16"> MovieBox | themoviebox.org | ✅ Stable |
 | <img src="https://www.google.com/s2/favicons?domain=new39.ngefilm.site&sz=16" width="16" height="16"> Ngefilm | new39.ngefilm.site | ⚠️ Development |
 | <img src="https://www.google.com/s2/favicons?domain=oppadrama.io&sz=16" width="16" height="16"> Oppadrama | oppadrama.io | ⚠️ Development |
-| <img src="https://www.google.com/s2/favicons?domain=pahe.ink&sz=16" width="16" height="16"> Pahe | pahe.ink | ⚠️ Development |
-| <img src="https://www.google.com/s2/favicons?domain=new1.pusatfilm21info.com&sz=16" width="16" height="16"> PusatFilm | new1.pusatfilm21info.com | ✅ Stable |
-| <img src="https://www.google.com/s2/favicons?domain=159.89.250.250&sz=16" width="16" height="16"> Rebahin | 159.89.250.250 | ⚠️ Development |
+| <img src="https://www.google.com/s2/favicons?domain=pahe.ink&sz=16" width="16" height="16"> Pahe | pahe.ink | ⚠️ Katalog saja (link putar di balik captcha) |
+| <img src="https://www.google.com/s2/favicons?domain=new3.pusatfilm21info.com&sz=16" width="16" height="16"> PusatFilm | new3.pusatfilm21info.com | ✅ Stable |
+| <img src="https://www.google.com/s2/favicons?domain=rebahinstreaming.bar&sz=16" width="16" height="16"> Rebahin | — | ❌ Mati (backend tidak merespons) |
 
 
 

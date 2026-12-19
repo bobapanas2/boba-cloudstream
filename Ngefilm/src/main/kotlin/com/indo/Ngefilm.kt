@@ -3,7 +3,9 @@ package com.indo
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
+import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import kotlinx.coroutines.delay
 import com.lagradost.cloudstream3.utils.loadExtractor
 import org.json.JSONObject
 import org.json.JSONArray
@@ -27,8 +29,40 @@ class Ngefilm : MainAPI() {
     private val headers
         get() = mapOf(
             "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
+            "Accept-Language" to "id-ID,id;q=0.9,en;q=0.8",
             "Referer" to "$mainUrl/"
         )
+
+    private val cfKiller = CloudflareKiller()
+
+    // Situs kadang menjawab halaman verifikasi ("One moment" / "Mohon tunggu");
+    // ulangi pengambilan dokumen maks 3x dengan jeda singkat.
+    private suspend fun getDocument(url: String): Document {
+        var doc = app.get(url, headers = headers, interceptor = cfKiller).document
+        var attempt = 1
+        while (attempt < 3 && isChallengePage(doc)) {
+            delay(1_500L * attempt)
+            doc = app.get(url, headers = headers, interceptor = cfKiller).document
+            attempt++
+        }
+        return doc
+    }
+
+    private fun isChallengePage(doc: Document): Boolean {
+        val title = doc.title()
+        val titleMarkers = listOf(
+            "one moment", "mohon tunggu", "just a moment",
+            "verifikasi", "attention required", "checking your browser"
+        )
+        if (titleMarkers.any { title.contains(it, ignoreCase = true) }) return true
+        val text = doc.body()?.text()?.take(2_000).orEmpty()
+        val bodyMarkers = listOf(
+            "one moment", "mohon tunggu", "just a moment", "please wait",
+            "sedang memverifikasi", "verifikasi keamanan", "verify you are human",
+            "checking your browser"
+        )
+        return bodyMarkers.any { text.contains(it, ignoreCase = true) }
+    }
 
     override val mainPage = mainPageOf(
         "" to "Upload Terbaru",
@@ -48,14 +82,14 @@ class Ngefilm : MainAPI() {
     private val cardSelector = "article.item-infinite, article.item, #gmr-main-load article, .gmr-box-content article"
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val doc = app.get(pageUrl(request.data, page), headers = headers).document
+        val doc = getDocument(pageUrl(request.data, page))
         val items = doc.select(cardSelector).mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
         return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         val q = java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        val doc = app.get("$mainUrl/?s=$q&post_type[]=post&post_type[]=tv", headers = headers).document
+        val doc = getDocument("$mainUrl/?s=$q&post_type[]=post&post_type[]=tv")
         return doc.select(cardSelector).mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
     }
 
@@ -112,13 +146,13 @@ class Ngefilm : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse {
-        var doc = app.get(url, headers = headers).document
+        var doc = getDocument(url)
 
         // An episode page links back to its series page; load the series so all episodes show.
         if (url.contains("/eps/")) {
             doc.selectFirst(".gmr-listseries a[href*='/tv/'], a[href*='/tv/'].button")?.attr("href")
                 ?.let { fixUrlNull(it) }
-                ?.let { seriesUrl -> runCatching { app.get(seriesUrl, headers = headers).document }.getOrNull() }
+                ?.let { seriesUrl -> runCatching { getDocument(seriesUrl) }.getOrNull() }
                 ?.let { doc = it }
         }
 
@@ -131,21 +165,50 @@ class Ngefilm : MainAPI() {
             .firstOrNull { it.isNotBlank() && !it.startsWith("Download", ignoreCase = true) }
             ?: doc.selectFirst("meta[property='og:description']")?.attr("content")?.trim()
         val score = doc.selectFirst("[itemprop='ratingValue']")?.text()?.trim()?.toDoubleOrNull()
-        val year = doc.selectFirst(".gmr-moviedata time, .gmr-moviedata a[href*='/year/']")?.text()
+        val yearEl = doc.selectFirst(".gmr-moviedata a[href*='/year/']")
+        val year = yearEl?.text()
             ?.let { Regex("""(\d{4})""").find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
+            ?: yearEl?.attr("href")
+                ?.let { Regex("""/year/(\d{4})""").find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
+            ?: doc.selectFirst(".gmr-moviedata time")?.text()
+                ?.let { Regex("""(\d{4})""").find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
             ?: Regex("""\((\d{4})\)""").find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
         val tags = doc.select(".gmr-moviedata a[href*='/genre/' i], .gmr-moviedata a[rel='category tag']")
             .map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
         val actors = doc.select(".gmr-moviedata [itemprop='actors'] a, .gmr-moviedata a[href*='/cast/']")
             .map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
-        val trailer = doc.selectFirst("a.gmr-trailer-popup[href], a[href*='youtube.com/watch']")?.attr("href")
-        val recommendations = doc.select(".gmr-related-post article, #gmr-related article")
-            .mapNotNull { toSearchResponse(it) }
+        val trailer = doc.select(
+            "a.gmr-trailer-popup[href], a[href*='youtube.com/watch'], a[href*='youtu.be/'], iframe[src*='youtube.com/embed']"
+        ).firstNotNullOfOrNull { el ->
+            val href = el.attr("href").ifBlank { el.attr("src") }
+            Regex(
+                """(?:youtube\.com/(?:watch\?v=|embed/|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])"""
+            ).find(href)?.groupValues?.getOrNull(1)
+        }?.let { "https://www.youtube.com/watch?v=$it" }
+        val recommendations = run {
+            val relatedTitle = doc.selectFirst(".gmr-related-title")
+            val cards: List<Element> = if (relatedTitle != null) {
+                // Naik ke wadah terdekat yang memuat kartu article.item di sekitar judul terkait.
+                var container: Element? = relatedTitle.parent()
+                var found: List<Element> = emptyList()
+                while (container != null && found.isEmpty()) {
+                    found = container.select("article.item, article.item-infinite")
+                    container = container.parent()
+                }
+                found
+            } else {
+                doc.select(".gmr-related-post article, #gmr-related article")
+            }
+            cards.mapNotNull { toSearchResponse(it) }
+                .distinctBy { it.url }
+                .filterNot { it.url.trimEnd('/') == url.trimEnd('/') }
+        }
 
+        val duration = parseDuration(doc.select(".gmr-moviedata").text())
         val episodeLinks = doc.select(".gmr-listseries a[href*='/eps/']")
         val isSeries = url.contains("/tv/") || url.contains("/eps/") || episodeLinks.isNotEmpty()
 
-        return if (isSeries) {
+        val response = if (isSeries) {
             val episodes = episodeLinks.mapIndexedNotNull { index, a ->
                 val epUrl = fixUrlNull(a.attr("href")) ?: return@mapIndexedNotNull null
                 val label = a.text().trim()
@@ -167,6 +230,7 @@ class Ngefilm : MainAPI() {
                 this.plot = plot
                 this.year = year
                 this.tags = tags
+                this.duration = duration
                 this.recommendations = recommendations
                 addActors(actors)
                 addTrailer(trailer)
@@ -178,12 +242,27 @@ class Ngefilm : MainAPI() {
                 this.plot = plot
                 this.year = year
                 this.tags = tags
+                this.duration = duration
                 this.recommendations = recommendations
                 addActors(actors)
                 addTrailer(trailer)
                 score?.let { this.score = Score.from10(it) }
             }
         }
+        TmdbHelper.enrich(response, isMovie = !isSeries)
+        return response
+    }
+
+    // "Durasi: 131 Min", "Durasi: 1 hr. 10 min" -> menit.
+    private fun parseDuration(infoText: String): Int? {
+        val seg = Regex("""Durasi\s*:?\s*([^|]+)""", RegexOption.IGNORE_CASE)
+            .find(infoText)?.groupValues?.getOrNull(1) ?: return null
+        val hours = Regex("""(\d+)\s*(?:hr|jam|h)\b""", RegexOption.IGNORE_CASE)
+            .find(seg)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val minutes = Regex("""(\d+)\s*(?:mins?|menit|m)\b""", RegexOption.IGNORE_CASE)
+            .find(seg)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val total = hours * 60 + minutes
+        return total.takeIf { it > 0 }
     }
 
     private fun iframesOf(doc: Document): List<String> {
@@ -418,7 +497,7 @@ class Ngefilm : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val doc = app.get(data, headers = headers).document
+        val doc = getDocument(data)
         val embeds = linkedSetOf<String>()
         embeds.addAll(iframesOf(doc))
 
@@ -428,7 +507,7 @@ class Ngefilm : MainAPI() {
             .filter { it.contains("player=") && it != data }
             .distinct()
             .forEach { tabUrl ->
-                runCatching { embeds.addAll(iframesOf(app.get(tabUrl, headers = headers).document)) }
+                runCatching { embeds.addAll(iframesOf(getDocument(tabUrl))) }
             }
 
         var found = false

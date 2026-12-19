@@ -6,6 +6,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.M3u8Helper
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
+import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.nicehttp.JsonAsString
 import org.json.JSONObject
@@ -17,12 +18,14 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 class LayarAsia : MainAPI() {
-    override var mainUrl = "https://server-1.layar.asia"
+    override var mainUrl = "https://server-2.layar.asia"
     override var name = "LayarAsia"
     override val hasMainPage = true
     override var lang = "id"
     override val hasDownloadSupport = true
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.AsianDrama)
+
+    private val cfKiller = CloudflareKiller()
 
     private val headers = mapOf(
         "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
@@ -55,20 +58,27 @@ class LayarAsia : MainAPI() {
             }
         }
 
-        val doc = app.get(url, headers = headers).document
-        val items = doc.select("article.bs, .listupd article, .film-item, article").mapNotNull { toSearchResponse(it) }
+        val doc = app.get(url, headers = headers, interceptor = cfKiller).document
+        var items = doc.select("article.bs, .listupd article, .film-item, article")
+            .mapNotNull { toSearchResponse(it) }
+            .distinctBy { it.url }
+        // Seksi pertama (beranda) memuat sangat banyak kartu; batasi agar ringan.
+        if (base == "$mainUrl/") items = items.take(40)
         return newHomePageResponse(request.name, items)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
         val url = "$mainUrl/?s=$encoded"
-        val doc = app.get(url, headers = headers).document
-        return doc.select("article.bs, .listupd article, article").mapNotNull { toSearchResponse(it) }
+        val doc = app.get(url, headers = headers, interceptor = cfKiller).document
+        return doc.select("article.bs, .listupd article, article")
+            .mapNotNull { toSearchResponse(it) }
+            .distinctBy { it.url }
     }
 
     private fun cleanTitle(raw: String): String {
-        return raw.replace(Regex("""^Ep\s*\d+\s*""", RegexOption.IGNORE_CASE), "")
+        return raw.replace(Regex("""\s+(?:Episode|Ep)\s*\d+.*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""^Ep\s*\d+\s*""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""^(?:Korea|China|JAP|Thailand|Taiwan)\s+\d{4}\s*""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s+Subtitle\s+Indonesia.*$""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s+Sub\s+Indo.*$""", RegexOption.IGNORE_CASE), "")
@@ -109,7 +119,7 @@ class LayarAsia : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse {
-        var doc = app.get(url, headers = headers).document
+        var doc = app.get(url, headers = headers, interceptor = cfKiller).document
 
         // If the URL is an episode URL, look for the parent series link
         if (!url.contains("/series/")) {
@@ -121,7 +131,7 @@ class LayarAsia : MainAPI() {
             if (!seriesUrl.isNullOrBlank()) {
                 val fullSeriesUrl = fixUrl(seriesUrl)
                 try {
-                    val sDoc = app.get(fullSeriesUrl, headers = headers).document
+                    val sDoc = app.get(fullSeriesUrl, headers = headers, interceptor = cfKiller).document
                     if (sDoc.select(".eplister li a, .episodelst li a").isNotEmpty()) {
                         doc = sDoc
                     }
@@ -154,22 +164,16 @@ class LayarAsia : MainAPI() {
             url.contains("type=movie")
         )
 
-        val tmdb = TmdbHelper.getMetadata(title, isMovie, year)
+        val duration = parseDuration(doc.select(".spe, .info-content").text())
 
-        return if (isMovie) {
+        val response = if (isMovie) {
             val streamUrl = epElements.firstOrNull()?.attr("href")?.let { fixUrlNull(it) } ?: url
             newMovieLoadResponse(title, url, TvType.Movie, streamUrl) {
-                this.posterUrl = tmdb?.posterUrl ?: poster?.let { fixUrlNull(it) }
-                this.backgroundPosterUrl = tmdb?.backgroundPosterUrl
-                this.plot = tmdb?.plot ?: plot
+                this.posterUrl = poster?.let { fixUrlNull(it) }
+                this.plot = plot
                 this.year = year
                 this.tags = tags
-                if (tmdb?.actors?.isNotEmpty() == true) {
-                    this.actors = tmdb.actors
-                }
-                if (tmdb != null && tmdb.voteAverage > 0) {
-                    this.score = Score.from10(tmdb.voteAverage)
-                }
+                this.duration = duration
             }
         } else {
             val episodes = epElements.mapNotNull { a ->
@@ -202,19 +206,28 @@ class LayarAsia : MainAPI() {
             }
 
             newTvSeriesLoadResponse(title, url, TvType.AsianDrama, finalEpisodes) {
-                this.posterUrl = tmdb?.posterUrl ?: poster?.let { fixUrlNull(it) }
-                this.backgroundPosterUrl = tmdb?.backgroundPosterUrl
-                this.plot = tmdb?.plot ?: plot
+                this.posterUrl = poster?.let { fixUrlNull(it) }
+                this.plot = plot
                 this.year = year
                 this.tags = tags
-                if (tmdb?.actors?.isNotEmpty() == true) {
-                    this.actors = tmdb.actors
-                }
-                if (tmdb != null && tmdb.voteAverage > 0) {
-                    this.score = Score.from10(tmdb.voteAverage)
-                }
+                this.duration = duration
             }
         }
+        // Data situs didahulukan; TMDB hanya mengisi field yang masih kosong.
+        TmdbHelper.enrich(response, isMovie)
+        return response
+    }
+
+    // "Durasi: 45 min", "Durasi: 1 hr. 10 min", "Durasi: 1 jam 30 menit" -> menit.
+    private fun parseDuration(infoText: String): Int? {
+        val seg = Regex("""Durasi\s*:?\s*([^|]+)""", RegexOption.IGNORE_CASE)
+            .find(infoText)?.groupValues?.getOrNull(1) ?: return null
+        val hours = Regex("""(\d+)\s*(?:hr|jam|h)\b""", RegexOption.IGNORE_CASE)
+            .find(seg)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val minutes = Regex("""(\d+)\s*(?:mins?|menit|m)\b""", RegexOption.IGNORE_CASE)
+            .find(seg)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val total = hours * 60 + minutes
+        return total.takeIf { it > 0 }
     }
 
     override suspend fun loadLinks(
@@ -223,7 +236,7 @@ class LayarAsia : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val doc = app.get(data, headers = headers).document
+        val doc = app.get(data, headers = headers, interceptor = cfKiller).document
 
         val iframes = mutableListOf<String>()
 
@@ -241,24 +254,28 @@ class LayarAsia : MainAPI() {
             extractSrcFromOption(valStr)?.let { iframes.add(fixUrl(it)) }
         }
 
+        var foundAny = false
+        val counting: (ExtractorLink) -> Unit = { foundAny = true; callback(it) }
         for (src in iframes.distinct()) {
-            when {
-                src.contains("byse") || src.contains("bysesukior") -> {
-                    extractByse(src, subtitleCallback, callback)
-                }
-                src.contains("upns") || src.contains("strp2p") || src.contains("p2pstream") -> {
-                    extractUpns(src, subtitleCallback, callback)
-                }
-                src.contains("abyssplayer") || src.contains("hydrax") || src.contains("abyss.to") || src.contains("playhydrax") -> {
-                    extractAbyss(src, data, subtitleCallback, callback)
-                }
-                else -> {
-                    loadExtractor(src, data, subtitleCallback, callback)
+            runCatching {
+                when {
+                    src.contains("byse") || src.contains("bysesukior") -> {
+                        extractByse(src, subtitleCallback, counting)
+                    }
+                    src.contains("upns") || src.contains("strp2p") || src.contains("p2pstream") -> {
+                        extractUpns(src, subtitleCallback, counting)
+                    }
+                    src.contains("abyssplayer") || src.contains("hydrax") || src.contains("abyss.to") || src.contains("playhydrax") -> {
+                        extractAbyss(src, data, subtitleCallback, counting)
+                    }
+                    else -> {
+                        loadExtractor(src, data, subtitleCallback, counting)
+                    }
                 }
             }
         }
 
-        return true
+        return foundAny
     }
 
     private fun extractSrcFromOption(valStr: String): String? {
@@ -301,7 +318,8 @@ class LayarAsia : MainAPI() {
                     "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
                     "Referer" to embedUrl,
                     "Accept" to "application/json, text/plain, */*"
-                )
+                ),
+                interceptor = cfKiller
             ).text.trim()
 
             val json = JSONObject(resp)
@@ -399,7 +417,8 @@ class LayarAsia : MainAPI() {
                     "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
                     "Referer" to "https://$domain/",
                     "Accept" to "application/json, text/plain, */*"
-                )
+                ),
+                interceptor = cfKiller
             ).text.trim()
 
             if (hexResp.isBlank() || hexResp.length % 32 != 0) return false
@@ -471,7 +490,8 @@ class LayarAsia : MainAPI() {
                 headers = mapOf(
                     "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
                     "Referer" to refererUrl
-                )
+                ),
+                interceptor = cfKiller
             ).text
 
             val enc = Regex("""const\s+datas\s*=\s*"([^"]*)"""").find(areq)?.groupValues?.getOrNull(1) ?: return false

@@ -1,9 +1,33 @@
 package com.indo
 
-import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.Actor
+import com.lagradost.cloudstream3.ActorData
+import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.Score
+import com.lagradost.cloudstream3.TrailerData
 import com.lagradost.cloudstream3.app
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
+/**
+ * Suntikan metadata TMDB bersama untuk plugin Nonton Indo.
+ *
+ * Aturan pencocokan ketat (film A tidak boleh berisi film B):
+ * kandidat TMDB hanya dipakai bila judul ternormalisasi sama persis
+ * dengan judul situs (atau judul aslinya) DAN tahunnya cocok bila
+ * tahun situs diketahui (selisih 1 tahun ditoleransi hanya bila
+ * kandidat judul-persisnya tunggal, untuk series yang tahun musimnya
+ * beda dari tahun tayang pertama). Ragu = tidak menempel apa pun.
+ *
+ * Hanya mengisi field yang kosong/miskin, tidak menimpa data situs
+ * yang sudah bagus, dan tidak menyentuh jalur putar.
+ *
+ * Kunci API di bawah adalah kunci yang sama dengan yang sudah ada di
+ * repo asal (LayarAsia) dan bawaan CloudStream, bukan kunci pribadi.
+ * Ganti satu baris ini bila suatu saat memakai kunci khusus.
+ */
 data class TmdbMetadata(
     val tmdbId: Int,
     val title: String?,
@@ -11,90 +35,270 @@ data class TmdbMetadata(
     val posterUrl: String?,
     val backgroundPosterUrl: String?,
     val voteAverage: Double,
-    val actors: List<ActorData>
+    val actors: List<ActorData>,
+    val year: Int? = null,
+    val genres: List<String> = emptyList(),
+    val duration: Int? = null,
+    val director: String? = null,
+    val trailerUrl: String? = null
 )
 
 object TmdbHelper {
     private const val API_KEY = "e6333b32409e02a4a6eba6fb7ff866bb"
     private const val BASE_URL = "https://api.themoviedb.org/3"
     private const val IMG_W500 = "https://image.tmdb.org/t/p/w500"
-    private const val IMG_W1280 = "https://image.tmdb.org/t/p/w1280"
     private const val IMG_W780 = "https://image.tmdb.org/t/p/w780"
+    private const val IMG_W1280 = "https://image.tmdb.org/t/p/w1280"
 
-    suspend fun getMetadata(title: String, isMovie: Boolean, year: Int?): TmdbMetadata? {
-        return try {
-            val type = if (isMovie) "movie" else "tv"
-            val cleanTitle = title
-                .replace(Regex("""\s*\(\d{4}\).*"""), "")
-                .replace(Regex("""(?i)\s+(?:subtitle|sub)\s+indonesia.*"""), "")
-                .trim()
-            if (cleanTitle.isBlank()) return null
+    private val cache = ConcurrentHashMap<String, TmdbMetadata>()
+    private val missCache = ConcurrentHashMap.newKeySet<String>()
 
-            val yearParam = if (year != null) {
-                if (isMovie) "&year=$year" else "&first_air_date_year=$year"
-            } else ""
-
-            var searchUrl = "$BASE_URL/search/$type?api_key=$API_KEY&query=${java.net.URLEncoder.encode(cleanTitle, "UTF-8")}$yearParam&language=id-ID"
-            var resText = app.get(searchUrl).text
-            var json = JSONObject(resText)
-            var results = json.optJSONArray("results")
-
-            if (results == null || results.length() == 0) {
-                searchUrl = "$BASE_URL/search/$type?api_key=$API_KEY&query=${java.net.URLEncoder.encode(cleanTitle, "UTF-8")}&language=en-US"
-                resText = app.get(searchUrl).text
-                json = JSONObject(resText)
-                results = json.optJSONArray("results")
+    /** Isi field kosong pada [response] dari TMDB bila cocok ketat. */
+    suspend fun enrich(response: LoadResponse, isMovie: Boolean) {
+        try {
+            val meta = getMetadata(response.name, isMovie, response.year) ?: return
+            if (response.posterUrl.isNullOrBlank()) response.posterUrl = meta.posterUrl
+            if (response.backgroundPosterUrl.isNullOrBlank()) {
+                response.backgroundPosterUrl = meta.backgroundPosterUrl
             }
-
-            if (results == null || results.length() == 0) return null
-
-            val first = results.getJSONObject(0)
-            val tmdbId = first.getInt("id")
-            val name = first.optString("title").ifBlank { null } ?: first.optString("name").ifBlank { null }
-            val plot = first.optString("overview").ifBlank { null }
-            val posterPath = first.optString("poster_path").ifBlank { null }
-            val backdropPath = first.optString("backdrop_path").ifBlank { null }
-            val voteAverage = first.optDouble("vote_average", 0.0)
-
-            val posterUrl = if (profileCheck(posterPath)) "$IMG_W780$posterPath" else null
-            val backdropUrl = if (profileCheck(backdropPath)) "$IMG_W1280$backdropPath" else null
-
-            val creditsUrl = "$BASE_URL/$type/$tmdbId/credits?api_key=$API_KEY"
-            val creditsJson = JSONObject(app.get(creditsUrl).text)
-            val castArray = creditsJson.optJSONArray("cast")
-
-            val actors = mutableListOf<ActorData>()
-            if (castArray != null) {
-                for (i in 0 until minOf(castArray.length(), 15)) {
-                    val c = castArray.getJSONObject(i)
-                    val actorName = c.optString("name").ifBlank { null } ?: continue
-                    val charName = c.optString("character").ifBlank { null }
-                    val profilePath = c.optString("profile_path").ifBlank { null }
-                    val actorImg = if (profileCheck(profilePath)) "$IMG_W500$profilePath" else null
-                    actors.add(
-                        ActorData(
-                            actor = Actor(actorName, actorImg),
-                            roleString = charName
-                        )
-                    )
-                }
+            if (response.plot.isNullOrBlank() || (response.plot?.length ?: 0) < 40) {
+                if (!meta.plot.isNullOrBlank()) response.plot = meta.plot
             }
-
-            TmdbMetadata(
-                tmdbId = tmdbId,
-                title = name,
-                plot = plot,
-                posterUrl = posterUrl,
-                backgroundPosterUrl = backdropUrl,
-                voteAverage = voteAverage,
-                actors = actors
-            )
+            if (response.score == null && meta.voteAverage > 0) {
+                response.score = Score.from10(meta.voteAverage)
+            }
+            if (response.year == null) response.year = meta.year
+            if (response.tags.isNullOrEmpty() && meta.genres.isNotEmpty()) {
+                response.tags = meta.genres
+            }
+            if (response.duration == null) response.duration = meta.duration
+            if (response.actors.isNullOrEmpty() && meta.actors.isNotEmpty()) {
+                response.actors = meta.actors
+            }
+            if (response.trailers.isEmpty() && !meta.trailerUrl.isNullOrBlank()) {
+                response.trailers.add(TrailerData(meta.trailerUrl, null, false))
+            }
+            response.syncData["tmdb"] = meta.tmdbId.toString()
         } catch (_: Exception) {
-            null
+            // Metadata tambahan tidak boleh menggagalkan load.
         }
     }
 
-    private fun profileCheck(path: String?): Boolean {
-        return !path.isNullOrBlank() && path != "null"
+    suspend fun getMetadata(title: String, isMovie: Boolean, year: Int?): TmdbMetadata? {
+        val cleanTitle = cleanTitle(title)
+        if (cleanTitle.isBlank()) return null
+        val cacheKey = "${if (isMovie) "movie" else "tv"}|${normalize(cleanTitle)}|${year ?: 0}"
+        cache[cacheKey]?.let { return it }
+        if (cacheKey in missCache) return null
+
+        val result = try {
+            fetchMetadata(cleanTitle, isMovie, year)
+        } catch (_: Exception) {
+            null
+        }
+        if (result != null) cache[cacheKey] = result else missCache.add(cacheKey)
+        return result
     }
+
+    private suspend fun fetchMetadata(title: String, isMovie: Boolean, year: Int?): TmdbMetadata? {
+        val type = if (isMovie) "movie" else "tv"
+        val wanted = normalize(title)
+
+        // Cari di id-ID dulu (sinopsis Indonesia), lalu en-US.
+        var candidate: JSONObject? = null
+        for (language in listOf("id-ID", "en-US")) {
+            val yearParam = if (year != null) {
+                if (isMovie) "&year=$year" else "&first_air_date_year=$year"
+            } else ""
+            val searchUrl = "$BASE_URL/search/$type?api_key=$API_KEY" +
+                "&query=${URLEncoder.encode(title, "UTF-8")}$yearParam&language=$language"
+            val results = JSONObject(app.get(searchUrl).text).optJSONArray("results")
+            candidate = pickStrict(results, wanted, year, isMovie)
+            if (candidate != null) break
+            // Tahun situs kadang tahun musim/posting; coba sekali tanpa
+            // filter tahun, tapi pencocokan ketat tetap berlaku penuh.
+            if (year != null) {
+                val noYearUrl = "$BASE_URL/search/$type?api_key=$API_KEY" +
+                    "&query=${URLEncoder.encode(title, "UTF-8")}&language=$language"
+                val noYearResults = JSONObject(app.get(noYearUrl).text).optJSONArray("results")
+                candidate = pickStrict(noYearResults, wanted, year, isMovie)
+                if (candidate != null) break
+            }
+        }
+        val first = candidate ?: return null
+        val tmdbId = first.optInt("id", 0)
+        if (tmdbId == 0) return null
+
+        // Detail + credits + videos dalam satu panggilan.
+        val detailUrl = "$BASE_URL/$type/$tmdbId?api_key=$API_KEY&language=id-ID" +
+            "&append_to_response=credits,videos"
+        val detail = JSONObject(app.get(detailUrl).text)
+
+        var plot = detail.optString("overview").ifBlank { null }
+            ?: first.optString("overview").ifBlank { null }
+        if (plot.isNullOrBlank()) {
+            val enUrl = "$BASE_URL/$type/$tmdbId?api_key=$API_KEY&language=en-US"
+            plot = JSONObject(app.get(enUrl).text).optString("overview").ifBlank { null }
+        }
+
+        val posterPath = detail.optString("poster_path").ifBlank { null }
+            ?: first.optString("poster_path").ifBlank { null }
+        val backdropPath = detail.optString("backdrop_path").ifBlank { null }
+            ?: first.optString("backdrop_path").ifBlank { null }
+
+        val genres = mutableListOf<String>()
+        detail.optJSONArray("genres")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }
+                    ?.let { genres.add(it) }
+            }
+        }
+
+        val duration = if (isMovie) {
+            detail.optInt("runtime", 0).takeIf { it > 0 }
+        } else {
+            detail.optJSONArray("episode_run_time")?.optInt(0, 0)?.takeIf { it > 0 }
+        }
+
+        val credits = detail.optJSONObject("credits")
+        val actors = mutableListOf<ActorData>()
+        credits?.optJSONArray("cast")?.let { cast ->
+            for (i in 0 until minOf(cast.length(), 15)) {
+                val c = cast.optJSONObject(i) ?: continue
+                val actorName = c.optString("name").ifBlank { null } ?: continue
+                val profilePath = c.optString("profile_path").ifBlank { null }
+                actors.add(
+                    ActorData(
+                        actor = Actor(
+                            actorName,
+                            if (validPath(profilePath)) "$IMG_W500$profilePath" else null
+                        ),
+                        roleString = c.optString("character").ifBlank { null }
+                    )
+                )
+            }
+        }
+        var director: String? = null
+        credits?.optJSONArray("crew")?.let { crew ->
+            for (i in 0 until crew.length()) {
+                val c = crew.optJSONObject(i) ?: continue
+                if (c.optString("job") == "Director") {
+                    director = c.optString("name").ifBlank { null }
+                    if (director != null) break
+                }
+            }
+        }
+        if (director == null) {
+            detail.optJSONArray("created_by")?.optJSONObject(0)
+                ?.optString("name")?.ifBlank { null }?.let { director = it }
+        }
+        director?.let { name ->
+            if (actors.none { it.actor.name == name }) {
+                actors.add(ActorData(actor = Actor(name, null), roleString = "Sutradara"))
+            }
+        }
+
+        var trailerUrl: String? = null
+        detail.optJSONObject("videos")?.optJSONArray("results")?.let { videos ->
+            var fallback: String? = null
+            for (i in 0 until videos.length()) {
+                val v = videos.optJSONObject(i) ?: continue
+                if (v.optString("site") != "YouTube") continue
+                val key = v.optString("key").ifBlank { null } ?: continue
+                val url = "https://www.youtube.com/watch?v=$key"
+                if (v.optString("type") == "Trailer" && v.optBoolean("official", false)) {
+                    trailerUrl = url
+                    break
+                }
+                if (fallback == null && v.optString("type") == "Trailer") fallback = url
+                if (fallback == null) fallback = url
+            }
+            if (trailerUrl == null) trailerUrl = fallback
+        }
+
+        val releaseYear = (detail.optString("release_date").ifBlank { null }
+            ?: detail.optString("first_air_date").ifBlank { null })
+            ?.take(4)?.toIntOrNull()
+
+        return TmdbMetadata(
+            tmdbId = tmdbId,
+            title = detail.optString("title").ifBlank { null }
+                ?: detail.optString("name").ifBlank { null },
+            plot = plot,
+            posterUrl = if (validPath(posterPath)) "$IMG_W780$posterPath" else null,
+            backgroundPosterUrl = if (validPath(backdropPath)) "$IMG_W1280$backdropPath" else null,
+            voteAverage = detail.optDouble("vote_average", first.optDouble("vote_average", 0.0)),
+            actors = actors,
+            year = releaseYear,
+            genres = genres,
+            duration = duration,
+            director = director,
+            trailerUrl = trailerUrl
+        )
+    }
+
+    /**
+     * Pilih kandidat hanya bila judul ternormalisasi sama persis dan
+     * tahun cocok. Tanpa tahun situs: hanya bila kandidat judul-persis
+     * tepat satu. Selain itu null (jangan tempel).
+     */
+    private fun pickStrict(
+        results: JSONArray?,
+        wantedNormalized: String,
+        year: Int?,
+        isMovie: Boolean
+    ): JSONObject? {
+        if (results == null || results.length() == 0) return null
+        val exact = mutableListOf<JSONObject>()
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            val names = listOf(
+                item.optString("title"),
+                item.optString("name"),
+                item.optString("original_title"),
+                item.optString("original_name")
+            )
+            if (names.any { it.isNotBlank() && normalize(it) == wantedNormalized }) {
+                exact.add(item)
+            }
+        }
+        if (exact.isEmpty()) return null
+        if (year == null) return if (exact.size == 1) exact[0] else null
+
+        fun candidateYear(item: JSONObject): Int? =
+            (item.optString("release_date").ifBlank { null }
+                ?: item.optString("first_air_date").ifBlank { null })
+                ?.take(4)?.toIntOrNull()
+
+        val sameYear = exact.filter { candidateYear(it) == year }
+        if (sameYear.size == 1) return sameYear[0]
+        if (sameYear.size > 1) return null
+        // Selisih 1 tahun hanya bila kandidat judul-persis tunggal
+        // (series: tahun musim vs tahun tayang pertama).
+        if (exact.size == 1) {
+            val cy = candidateYear(exact[0])
+            if (cy != null && kotlin.math.abs(cy - year) == 1) return exact[0]
+        }
+        return null
+    }
+
+    private fun cleanTitle(title: String): String = title
+        .replace(Regex("""(?i)\bseason\s*\d+.*$"""), "")
+        .replace(Regex("""(?i)\bs\d{1,2}\s*e\d{1,3}\b.*$"""), "")
+        .replace(Regex("""\s*\(\d{4}\).*$"""), "")
+        .replace(Regex("""(?i)\s+(?:subtitle|sub)\s+indonesia.*$"""), "")
+        .replace(Regex("""(?i)\s+(?:bluray|web-?dl|webrip|hdrip|dvdrip|hdtv)\b.*$"""), "")
+        .replace(Regex("""(?i)^movie\s+"""), "")
+        .trim()
+        .trim('-', ':', ' ')
+
+    private fun normalize(text: String): String = text
+        .lowercase()
+        .replace("&", " and ")
+        .replace(Regex("""[^a-z0-9]+"""), " ")
+        .trim()
+        .replace(Regex("""\s+"""), " ")
+
+    private fun validPath(path: String?): Boolean =
+        !path.isNullOrBlank() && path != "null"
 }
