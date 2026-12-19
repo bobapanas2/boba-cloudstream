@@ -590,7 +590,7 @@ class JuraganFilm : MainAPI() {
 
     // Tautan media langsung dari HTML (MP4/HLS/scroll.web.id), pola
     // generasi situs lama. .txt adalah playlist HLS tersamar.
-    private fun emitDirectLinks(
+    private suspend fun emitDirectLinks(
         html: String,
         refererPage: String,
         callback: (ExtractorLink) -> Unit
