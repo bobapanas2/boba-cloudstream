@@ -9,6 +9,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.nicehttp.NiceResponse
@@ -40,6 +43,7 @@ object GfyAuth {
     private const val KEY_EMAIL = "gfy_email"
     private const val KEY_PENDING_COOKIE = "gfy_pending_cookie"
     private const val KEY_PENDING_EMAIL = "gfy_pending_email"
+    private const val KEY_PENDING_TOKEN = "gfy_pending_token"
 
     // Tanpa User-Agent kustom: bila situs memasang verifikasi
     // Cloudflare, cookie clearance WebView terikat UA perangkat.
@@ -219,9 +223,14 @@ object GfyAuth {
             val merged = mergedCookies(page.cookies, resp.cookies)
             when {
                 resp.url.contains("/akun/otp") -> {
+                    // Simpan token formulir OTP dari halaman hasil
+                    // redirect ini juga: verifikasi tidak boleh GET
+                    // /akun/otp lagi karena GET ulang bisa merotasi
+                    // sesi/token dan membuat kode yang benar ditolak.
                     prefs(context).edit()
                         .putString(KEY_PENDING_COOKIE, cookieString(merged))
                         .putString(KEY_PENDING_EMAIL, email)
+                        .putString(KEY_PENDING_TOKEN, csrfToken(resp.text) ?: "")
                         .apply()
                     Result.success("Kode OTP terkirim ke $email. Periksa kotak masuk dan folder spam, lalu masukkan 6 angkanya di bawah. Kode berlaku 10 menit.")
                 }
@@ -253,14 +262,23 @@ object GfyAuth {
             return Result.failure(IllegalStateException("Minta kode OTP dulu dengan emailmu, baru masukkan kodenya."))
         }
         return try {
-            val page = getPage("$MAIN_URL/akun/otp", pending, "$MAIN_URL/akun/masuk")
-            if (page.url.contains("/akun/masuk")) {
+            // Pakai token + cookie persis dari respons permintaan
+            // kode, tanpa GET /akun/otp ulang (browser asli juga
+            // langsung POST dari halaman hasil redirect). GET hanya
+            // cadangan bila token tersimpan kosong.
+            val savedToken = prefs(context).getString(KEY_PENDING_TOKEN, null)
+            val page = if (savedToken.isNullOrBlank()) {
+                getPage("$MAIN_URL/akun/otp", pending, "$MAIN_URL/akun/masuk")
+            } else {
+                null
+            }
+            if (page != null && page.url.contains("/akun/masuk")) {
                 prefs(context).edit().remove(KEY_PENDING_COOKIE).apply()
                 return Result.failure(IllegalStateException("Sesi permintaan kode sudah kedaluwarsa. Minta kode baru."))
             }
-            val token = csrfToken(page.text)
+            val token = savedToken?.ifBlank { null } ?: page?.let { csrfToken(it.text) }
                 ?: return Result.failure(IllegalStateException("Formulir kode tidak ditemukan. Minta kode baru."))
-            val cookies = mergedCookies(pending, page.cookies)
+            val cookies = mergedCookies(pending, page?.cookies ?: emptyMap())
             val resp = postForm(
                 "$MAIN_URL/akun/otp",
                 data = mapOf("_token" to token, "code" to code),
@@ -339,6 +357,9 @@ object GfyAuth {
         }
         val verifyButton = Button(context).apply { text = "Verifikasi & masuk" }
         val logoutButton = Button(context).apply { text = "Keluar / ganti akun" }
+        val webLoginButton = Button(context).apply {
+            text = "Login manual lewat halaman situs (bila OTP di sini gagal)"
+        }
         val note = TextView(context).apply {
             text = "Akun dibuat otomatis setelah kode benar, tanpa password. " +
                 "Jangan bagikan kode OTP kepada siapa pun. " +
@@ -384,6 +405,9 @@ object GfyAuth {
         logoutButton.setOnClickListener {
             runTask { logout(context) }
         }
+        webLoginButton.setOnClickListener {
+            showWebLogin(context) { message -> refreshStatus(message) }
+        }
 
         layout.addView(status)
         layout.addView(emailInput)
@@ -391,6 +415,7 @@ object GfyAuth {
         layout.addView(codeInput)
         layout.addView(verifyButton)
         layout.addView(logoutButton)
+        layout.addView(webLoginButton)
         layout.addView(note)
         refreshStatus()
 
@@ -399,5 +424,41 @@ object GfyAuth {
             .setView(ScrollView(context).apply { addView(layout) })
             .setNegativeButton("Tutup", null)
             .show()
+    }
+
+    /**
+     * Login manual di WebView situs asli: pengguna memasukkan email
+     * dan kode OTP langsung di halaman situs, lalu cookie sesi dari
+     * WebView disimpan untuk plugin. Jalur cadangan bila alur OTP
+     * bawaan tertahan anti-bot.
+     */
+    fun showWebLogin(context: Context, onDone: (String) -> Unit) {
+        val webView = WebView(context)
+        webView.settings.javaScriptEnabled = true
+        webView.settings.domStorageEnabled = true
+        webView.webViewClient = WebViewClient()
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("Login GfyMultimedx di halaman situs")
+            .setView(webView)
+            .setPositiveButton("Sudah login, simpan sesi") { _, _ ->
+                val cookies = CookieManager.getInstance().getCookie(MAIN_URL)
+                if (!cookies.isNullOrBlank() && cookies.contains("laravel-session")) {
+                    prefs(context).edit()
+                        .putString(KEY_SESSION, cookies)
+                        .remove(KEY_PENDING_COOKIE)
+                        .remove(KEY_PENDING_EMAIL)
+                        .apply()
+                    onDone("Sesi login dari halaman situs tersimpan. Detail dan putar sekarang terbuka.")
+                } else {
+                    onDone("Cookie sesi belum ditemukan. Selesaikan login di halaman situs sampai masuk, lalu coba lagi.")
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .create()
+        dialog.setOnDismissListener { webView.destroy() }
+        dialog.show()
+        webView.loadUrl("$MAIN_URL/akun/masuk")
     }
 }

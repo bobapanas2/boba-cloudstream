@@ -94,6 +94,34 @@ class LayarAsia : MainAPI() {
             val res = app.get(target, headers = reqHeaders, timeout = 20L)
             return res.code to res.text
         }
+        // 1) Cookie verifikasi manual dari pengaturan plugin
+        //    (tools centang Cloudflare), dengan UA WebView yang sama
+        //    persis karena cf_clearance terikat UA + IP.
+        val manual = LayarAsiaVerify.saved(
+            com.lagradost.cloudstream3.CommonActivity.activity
+        )
+        if (manual != null) {
+            val res = runCatching {
+                app.get(
+                    target,
+                    headers = reqHeaders + mapOf(
+                        "Cookie" to manual.first,
+                        "User-Agent" to manual.second
+                    ),
+                    timeout = 30L
+                )
+            }.getOrNull()
+            if (res != null && !isChallenge(res.text)) return res.code to res.text
+        }
+        // 2) Jalur polos tanpa killer (pola repo ekstensi lain yang
+        //    masih mencantumkan LayarAsia): di jaringan Indonesia
+        //    request biasa sering lolos tanpa challenge sama sekali,
+        //    sedangkan WebView killer bisa macet di challenge.
+        val plain = runCatching {
+            app.get(target, headers = reqHeaders, timeout = 30L)
+        }.getOrNull()
+        if (plain != null && !isChallenge(plain.text)) return plain.code to plain.text
+        // 3) Terakhir jalur otomatis CloudflareKiller.
         var last: Pair<Int, String>? = null
         for (attempt in 1..2) {
             val res = app.get(
@@ -105,7 +133,8 @@ class LayarAsia : MainAPI() {
         }
         throw ErrorLoadingException(
             "LayarAsia masih tertahan verifikasi Cloudflare. " +
-                "Buka situsnya sekali di browser, lalu coba lagi."
+                "Buka Extensions > LayarAsia > tombol pengaturan (\u2699), " +
+                "centang verifikasinya sekali, lalu coba lagi."
         )
     }
 

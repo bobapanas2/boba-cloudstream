@@ -620,18 +620,27 @@ class JuraganFilm : MainAPI() {
                         this.referer = embedUrl
                         this.headers = mapOf(
                             "Referer" to embedUrl,
+                            "Origin" to origin,
                             "User-Agent" to (headers["user-agent"] ?: "")
                         )
                     }
                 )
             )
         }
-        // Kualitas tertinggi dulu. Sumber original sering masih
-        // processing (202) walau encoded setara sudah sehat, jadi
-        // original ditaruh paling belakang pada kualitas yang sama.
+        // 720p dulu: berkas 1080p/original 1 GB+ membuat player
+        // loading terus di jaringan perangkat, padahal 720p
+        // (sekitar 1,25 Mbps) langsung jalan. Urutan sesudahnya
+        // 1080p encoded, 360p, terakhir original.
+        fun rank(q: Int, original: Boolean): Int = when {
+            original -> 4
+            q == Qualities.P720.value -> 0
+            q == Qualities.P1080.value -> 1
+            q == Qualities.P360.value -> 2
+            q == Qualities.P480.value -> 3
+            else -> 5
+        }
         parsed.sortedWith(
-            compareByDescending<Triple<Int, Boolean, ExtractorLink>> { it.first }
-                .thenBy { it.second }
+            compareBy<Triple<Int, Boolean, ExtractorLink>> { rank(it.first, it.second) }
         ).forEach { callback(it.third) }
     }
 }

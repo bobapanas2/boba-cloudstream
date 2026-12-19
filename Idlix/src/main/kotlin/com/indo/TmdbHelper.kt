@@ -3,6 +3,7 @@ package com.indo
 import com.lagradost.cloudstream3.Actor
 import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.Score
 import com.lagradost.cloudstream3.TrailerData
 import com.lagradost.cloudstream3.app
@@ -58,15 +59,30 @@ object TmdbHelper {
     /** Isi field kosong pada [response] dari TMDB bila cocok ketat. */
     suspend fun enrich(response: LoadResponse, isMovie: Boolean) {
         try {
-            val meta = getMetadata(response.name, isMovie, response.year) ?: return
+            val meta = getMetadata(response.name, isMovie, response.year)
+            if (meta == null) {
+                // Tidak cocok ketat = jangan tempel apa pun; sinopsis
+                // situs yang boilerplate tetap dibuang agar tidak
+                // menampilkan teks ngaco/SEO.
+                if (isPoorPlot(response.plot)) response.plot = null
+                return
+            }
             if (isPlaceholder(response.posterUrl)) response.posterUrl = meta.posterUrl
             if (isPlaceholder(response.backgroundPosterUrl)) {
                 response.backgroundPosterUrl = meta.backgroundPosterUrl
             }
-            if (response.plot.isNullOrBlank() || (response.plot?.length ?: 0) < 40) {
-                if (!meta.plot.isNullOrBlank()) response.plot = meta.plot
+            // Sinopsis TMDB adalah utama: bila cocok ketat dan
+            // sinopsisnya ada, ia menggantikan sinopsis situs.
+            // Sinopsis situs hanya cadangan bila TMDB tidak ada;
+            // boilerplate situs dibuang walau TMDB kosong.
+            if (!meta.plot.isNullOrBlank()) {
+                response.plot = meta.plot
+            } else if (isPoorPlot(response.plot)) {
+                response.plot = null
             }
-            if (response.score == null && meta.voteAverage > 0) {
+            if ((response.score == null || response.score == Score.from10(0.0)) &&
+                meta.voteAverage > 0
+            ) {
                 response.score = Score.from10(meta.voteAverage)
             }
             if (response.year == null) response.year = meta.year
@@ -87,8 +103,81 @@ object TmdbHelper {
                 response.trailers.add(TrailerData(meta.trailerUrl, null, false))
             }
             response.syncData["tmdb"] = meta.tmdbId.toString()
+            if (!isMovie && response is TvSeriesLoadResponse) {
+                enrichEpisodes(response, meta.tmdbId)
+            }
         } catch (_: Exception) {
             // Metadata tambahan tidak boleh menggagalkan load.
+        }
+    }
+
+    private val seasonCache = ConcurrentHashMap<String, Map<Int, JSONObject>>()
+
+    /**
+     * Sinopsis/judul/poster/durasi per episode dari TMDB, dipasang
+     * hanya bila nomor season+episode cocok persis. Sinopsis episode
+     * TMDB menggantikan punya situs; ragu/beda nomor tidak ditempel.
+     * Satu request per season, di-cache per series.
+     */
+    private suspend fun enrichEpisodes(response: TvSeriesLoadResponse, tmdbId: Int) {
+        val seasons = response.episodes.mapNotNull { it.season }.distinct()
+        for (season in seasons) {
+            val byNumber = seasonEpisodes(tmdbId, season) ?: continue
+            for (ep in response.episodes) {
+                if (ep.season != season) continue
+                val num = ep.episode ?: continue
+                val tmdbEp = byNumber[num] ?: continue
+                tmdbEp.optString("overview").ifBlank { null }?.let { ep.description = it }
+                tmdbEp.optString("name").ifBlank { null }?.let { ep.name = it }
+                tmdbEp.optString("still_path").ifBlank { null }?.let {
+                    if (validPath(it)) ep.posterUrl = "$IMG_W500$it"
+                }
+                tmdbEp.optInt("runtime", 0).takeIf { it > 0 }?.let { ep.runTime = it }
+            }
+        }
+    }
+
+    private suspend fun seasonEpisodes(tmdbId: Int, season: Int): Map<Int, JSONObject>? {
+        val key = "$tmdbId|$season"
+        seasonCache[key]?.let { return it }
+        return try {
+            fun parse(text: String): MutableMap<Int, JSONObject> {
+                val map = mutableMapOf<Int, JSONObject>()
+                val arr = JSONObject(text).optJSONArray("episodes") ?: return map
+                for (i in 0 until arr.length()) {
+                    val ep = arr.optJSONObject(i) ?: continue
+                    val num = ep.optInt("episode_number", 0)
+                    if (num > 0) map[num] = ep
+                }
+                return map
+            }
+            val idResp = app.get(
+                "$BASE_URL/tv/$tmdbId/season/$season?api_key=$API_KEY&language=id-ID"
+            )
+            if (idResp.code != 200) return null
+            val map = parse(idResp.text)
+            if (map.values.any { it.optString("overview").isBlank() }) {
+                val enResp = app.get(
+                    "$BASE_URL/tv/$tmdbId/season/$season?api_key=$API_KEY&language=en-US"
+                )
+                if (enResp.code == 200) {
+                    for ((num, enEp) in parse(enResp.text)) {
+                        val cur = map[num]
+                        if (cur == null) {
+                            map[num] = enEp
+                        } else if (cur.optString("overview").isBlank() &&
+                            enEp.optString("overview").isNotBlank()
+                        ) {
+                            cur.put("overview", enEp.optString("overview"))
+                        }
+                    }
+                }
+            }
+            if (seasonCache.size > 200) seasonCache.clear()
+            seasonCache[key] = map
+            map
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -307,6 +396,10 @@ object TmdbHelper {
     }
 
     private fun cleanTitle(title: String): String = title
+        .replace(Regex("""(?i)^(?:nonton|download|streaming|watch)\s+(?:film|movie|series|drama)?\s*"""), "")
+        .replace(Regex("""(?i)\s+(?:full\s+movie|full\s+episode|episode\s+\d+.*|ep\s*\d+.*)$"""), "")
+        .replace(Regex("""(?i)\s+(?:720p|1080p|480p|360p|4k|uhd|hdr|remux|proper|repack)\b.*$"""), "")
+        .replace(Regex("""(?i)\s*[-|:]\s*(?:subtitle|sub)\s+indonesia.*$"""), "")
         .replace(Regex("""(?i)\bseason\s*\d+.*$"""), "")
         .replace(Regex("""(?i)\bs\d{1,2}\s*e\d{1,3}\b.*$"""), "")
         .replace(Regex("""\s*\(\d{4}\).*$"""), "")
@@ -324,6 +417,31 @@ object TmdbHelper {
         .replace(Regex("""[^a-z0-9]+"""), " ")
         .trim()
         .replace(Regex("""\s+"""), " ")
+
+    // Sinopsis situs yang boilerplate SEO/generik dianggap kosong:
+    // teks semacam itu panjangnya bisa >40 huruf sehingga aturan lama
+    // tidak pernah menggantinya dengan sinopsis TMDB.
+    private fun isPoorPlot(plot: String?): Boolean {
+        if (plot.isNullOrBlank()) return true
+        val p = plot.trim()
+        if (p.length < 80) return true
+        val lower = p.lowercase()
+        val boilerplate = listOf(
+            "memuat pemutar", "loading player", "nonton film", "nonton movie",
+            "download film", "streaming film", "subtitle indonesia gratis",
+            "sub indo gratis", "film ini menceritakan tentang seorang",
+            "the post ", "appeared first on", "sinopsis belum tersedia",
+            "belum ada sinopsis", "tidak ada sinopsis", "satu ruang. banyak cerita",
+            "klik tombol play", "pilih server", "server streaming",
+            "ditonton secara gratis", "nonton streaming", "movie terbaru sub indo"
+        )
+        if (boilerplate.any { it in lower }) return true
+        // Teks yang isinya cuma judul + tahun + embel-embel situs.
+        if (Regex("""(?i)^(nonton|download|streaming)\b.*\b(sub\s*indo|subtitle indonesia)\b.*$""")
+                .matches(p.replace("\n", " "))
+        ) return true
+        return false
+    }
 
     private fun isPlaceholder(url: String?): Boolean {
         if (url.isNullOrBlank()) return true
