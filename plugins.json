@@ -2,7 +2,7 @@
     {
         "iconUrl": "https://www.google.com/s2/favicons?domain=https://pahe.ink&sz=%size%",
         "apiVersion": 1,
-        "repositoryUrl": "https://github.com/bobapanas2/nonton-indo",
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
         "fileSize": 0,
         "status": 1,
         "language": "id",
@@ -15,13 +15,13 @@
         ],
         "version": 3,
         "internalName": "Pahe",
-        "url": "https://raw.githubusercontent.com/bobapanas2/nonton-indo/builds/Pahe.cs3",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Pahe.cs3",
         "name": "Pahe"
     },
     {
         "iconUrl": "https://www.google.com/s2/favicons?domain=http://159.89.250.250&sz=%size%",
         "apiVersion": 1,
-        "repositoryUrl": "https://github.com/bobapanas2/nonton-indo",
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
         "fileSize": 0,
         "status": 1,
         "language": "id",
@@ -34,13 +34,13 @@
         ],
         "version": 1,
         "internalName": "Rebahin",
-        "url": "https://raw.githubusercontent.com/bobapanas2/nonton-indo/builds/Rebahin.cs3",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Rebahin.cs3",
         "name": "Rebahin"
     },
     {
         "iconUrl": "https://www.google.com/s2/favicons?domain=https://z3.idlixku.com&sz=%size%",
         "apiVersion": 1,
-        "repositoryUrl": "https://github.com/bobapanas2/nonton-indo",
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
         "fileSize": 0,
         "status": 1,
         "language": "id",
@@ -53,13 +53,13 @@
         ],
         "version": 1,
         "internalName": "Idlix",
-        "url": "https://raw.githubusercontent.com/bobapanas2/nonton-indo/builds/Idlix.cs3",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Idlix.cs3",
         "name": "Idlix"
     },
     {
         "iconUrl": "https://www.google.com/s2/favicons?domain=https://themoviebox.org&sz=%size%",
         "apiVersion": 1,
-        "repositoryUrl": "https://github.com/bobapanas2/nonton-indo",
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
         "fileSize": 0,
         "status": 1,
         "language": "id",
@@ -73,13 +73,13 @@
         ],
         "version": 4,
         "internalName": "MovieBox",
-        "url": "https://raw.githubusercontent.com/bobapanas2/nonton-indo/builds/MovieBox.cs3",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/MovieBox.cs3",
         "name": "MovieBox"
     },
     {
         "iconUrl": "https://www.google.com/s2/favicons?domain=https://tv12.lk21official.cc&sz=%size%",
         "apiVersion": 1,
-        "repositoryUrl": "https://github.com/bobapanas2/nonton-indo",
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
         "fileSize": 0,
         "status": 1,
         "language": "id",
@@ -91,7 +91,7 @@
         ],
         "version": 4,
         "internalName": "LK21",
-        "url": "https://raw.githubusercontent.com/bobapanas2/nonton-indo/builds/LK21.cs3",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/LK21.cs3",
         "name": "LK21"
     }
 ]

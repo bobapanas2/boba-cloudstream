@@ -1,8 +1,8 @@
 {
-    "name": "Nonton Indo",
+    "name": "Boba CloudStream",
     "description": "CloudStream 3 extensions untuk situs streaming Indonesia",
     "manifestVersion": 1,
     "pluginLists": [
-        "https://raw.githubusercontent.com/bobapanas2/nonton-indo/builds/plugins.json"
+        "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/plugins.json"
     ]
 }

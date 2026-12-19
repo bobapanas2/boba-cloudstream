@@ -1,11 +1,11 @@
 <p align="center">
-  <img src=".github/assets/banner.svg" alt="Nonton Indo — film, series, dan drama subtitle Indonesia untuk CloudStream" width="100%">
+  <img src=".github/assets/banner.svg" alt="Boba CloudStream — film, series, dan drama subtitle Indonesia untuk CloudStream" width="100%">
 </p>
 
 <p align="center">
-  <a href="https://github.com/bobapanas2/nonton-indo/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/bobapanas2/nonton-indo/build.yml?branch=main&label=build&style=flat-square&color=f5c518" alt="Build"></a>
-  <a href="https://github.com/bobapanas2/nonton-indo/commits/main"><img src="https://img.shields.io/github/last-commit/bobapanas2/nonton-indo?style=flat-square&color=f5c518" alt="Commit terakhir"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/bobapanas2/nonton-indo?style=flat-square&color=f5c518" alt="Lisensi MIT"></a>
+  <a href="https://github.com/bobapanas2/boba-cloudstream/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/bobapanas2/boba-cloudstream/build.yml?branch=main&label=build&style=flat&color=f5c518" alt="Build"></a>
+  <a href="https://github.com/bobapanas2/boba-cloudstream/commits/main"><img src="https://img.shields.io/github/last-commit/bobapanas2/boba-cloudstream?style=flat&color=f5c518" alt="Commit terakhir"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/bobapanas2/boba-cloudstream?style=flat&color=f5c518" alt="Lisensi MIT"></a>
 </p>
 
 <p align="center">
@@ -15,18 +15,18 @@
   ·
   <a href="#kenapa-fork-ini-beda">Kenapa Beda</a>
   ·
-  <a href="https://github.com/bobapanas2/nonton-indo/issues">Lapor Sumber Mati</a>
+  <a href="https://github.com/bobapanas2/boba-cloudstream/issues">Lapor Sumber Mati</a>
   ·
-  <a href="https://github.com/bobapanas2/nonton-indo/issues">Request Situs</a>
+  <a href="https://github.com/bobapanas2/boba-cloudstream/issues">Request Situs</a>
 </p>
 
 ---
 
 ## Tentang
 
-<img src=".github/assets/logo.svg" alt="Logo Nonton Indo" width="96" align="right">
+<img src=".github/assets/logo.svg" alt="Logo Boba CloudStream" width="96" align="right">
 
-**Nonton Indo** adalah kumpulan plugin [CloudStream 3](https://github.com/recloudstream/cloudstream) untuk menonton **film, series, dan drama subtitle Indonesia** langsung dari Android. Fork ini dirawat dengan fokus yang jelas: plugin khusus anime/dewasa tidak disediakan, tapi katalog tiap sumber ditampilkan apa adanya seperti situs asalnya — tanpa penyaringan kategori. Metadata dirapikan dan domain diikuti kalau situsnya pindah.
+**Boba CloudStream** adalah kumpulan plugin [CloudStream 3](https://github.com/recloudstream/cloudstream) untuk menonton **film, series, dan drama subtitle Indonesia** langsung dari Android. Fork ini dirawat dengan fokus yang jelas: plugin khusus anime/dewasa tidak disediakan, tapi katalog tiap sumber ditampilkan apa adanya seperti situs asalnya — tanpa penyaringan kategori. Metadata dirapikan dan domain diikuti kalau situsnya pindah.
 
 ## Kenapa fork ini beda
 
@@ -45,10 +45,10 @@ Butuh [CloudStream 3](https://github.com/recloudstream/cloudstream) terpasang di
 2. Tempel alamat repository ini:
 
 ```
-https://raw.githubusercontent.com/bobapanas2/nonton-indo/builds/repo.json
+https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/repo.json
 ```
 
-3. Buka repository **Nonton Indo**, lalu pasang plugin yang diinginkan
+3. Buka repository **Boba CloudStream**, lalu pasang plugin yang diinginkan
 4. Selesai — versi baru akan datang sebagai update otomatis
 
 ## Daftar Sumber
@@ -74,17 +74,17 @@ Status ditulis apa adanya dari hasil pemeriksaan terakhir:
 | <img src="https://www.google.com/s2/favicons?domain=new3.pusatfilm21info.com&sz=16" width="16" height="16"> PusatFilm | new3.pusatfilm21info.com | ✅ Stable |
 | <img src="https://www.google.com/s2/favicons?domain=rebahin21.cloud&sz=16" width="16" height="16"> Rebahin | rebahin21.cloud | ⚠️ Development (ditulis ulang ke Rebahin21; katalog apa adanya) |
 
-Menemukan sumber yang mati atau pindah domain? [Laporkan di Issues](https://github.com/bobapanas2/nonton-indo/issues) — sebutkan nama plugin dan judul yang gagal diputar.
-
+Menemukan sumber yang mati atau pindah domain? [Laporkan di Issues](https://github.com/bobapanas2/boba-cloudstream/issues) — sebutkan nama plugin dan judul yang gagal diputar.
 
 > **GfyMultimedx:** katalog terbuka tanpa akun, detail/putar wajib login kode OTP email. Login dari CloudStream: Extensions > GfyMultimedx > tombol pengaturan (⚙) > masukkan email > Kirim kode OTP > masukkan 6 angka dari email > Verifikasi & masuk. Sesi tersimpan di perangkat; keluar/ganti akun dari dialog yang sama.
+
 ## Cara Build
 
 Butuh JDK 17+ dan Android SDK.
 
 ```bash
-git clone https://github.com/bobapanas2/nonton-indo.git
-cd nonton-indo
+git clone https://github.com/bobapanas2/boba-cloudstream.git
+cd boba-cloudstream
 
 # Build semua plugin
 ./gradlew make

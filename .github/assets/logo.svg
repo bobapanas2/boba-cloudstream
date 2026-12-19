@@ -1,10 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Logo Nonton Indo">
-  <rect width="512" height="512" rx="96" fill="#0d0d0f"/>
-  <rect x="0" y="488" width="512" height="24" fill="#f5c518"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Logo Boba CloudStream">
+  <defs>
+    <linearGradient id="tea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd84d"/>
+      <stop offset="1" stop-color="#e0a800"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="104" fill="#0d0d0f"/>
+  <rect x="0" y="490" width="512" height="22" fill="#f5c518"/>
   <g transform="translate(116,74)">
     <rect x="150" y="-14" width="26" height="150" rx="13" fill="#f5c518" transform="rotate(14 163 60)"/>
-    <path d="M22 96 h236 l-22 248 a26 26 0 0 1 -26 24 H70 a26 26 0 0 1 -26 -24 Z" fill="#17171b" stroke="#f5c518" stroke-width="11"/>
-    <path d="M32 176 h216 l-7 74 H39 Z" fill="#f5c518"/>
+    <path d="M22 96 h236 l-22 248 a26 26 0 0 1 -26 24 H70 a26 26 0 0 1 -26 -24 Z" fill="#15151a" stroke="#f5c518" stroke-width="11" stroke-linejoin="round"/>
+    <path d="M32 176 h216 l-7 74 H39 Z" fill="url(#tea)"/>
     <circle cx="92" cy="312" r="25" fill="#f5c518"/>
     <circle cx="144" cy="330" r="25" fill="#f5c518"/>
     <circle cx="196" cy="310" r="25" fill="#f5c518"/>
