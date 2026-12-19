@@ -1,22 +1,21 @@
 <p align="center">
-  <a href="https://github.com/bobapanas2/nonton-indo">
-    <img src=".github/assets/banner.svg" alt="Nonton Indo: ekstensi CloudStream 3 untuk situs streaming Indonesia" width="100%">
-  </a>
+  <img src=".github/assets/banner.svg" alt="Nonton Indo — film, series, dan drama subtitle Indonesia untuk CloudStream" width="100%">
 </p>
 
 <p align="center">
-  <a href="https://github.com/bobapanas2/nonton-indo/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/bobapanas2/nonton-indo/build.yml?branch=main&label=build&style=flat-square" alt="Build"></a>
-  <a href="https://github.com/bobapanas2/nonton-indo/stargazers"><img src="https://img.shields.io/github/stars/bobapanas2/nonton-indo?style=flat-square&color=FF4D5E" alt="Stars"></a>
-  <a href="https://github.com/bobapanas2/nonton-indo/commits/main"><img src="https://img.shields.io/github/last-commit/bobapanas2/nonton-indo?style=flat-square" alt="Last commit"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/bobapanas2/nonton-indo?style=flat-square" alt="License"></a>
+  <a href="https://github.com/bobapanas2/nonton-indo/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/bobapanas2/nonton-indo/build.yml?branch=main&label=build&style=flat-square&color=f5c518" alt="Build"></a>
+  <a href="https://github.com/bobapanas2/nonton-indo/commits/main"><img src="https://img.shields.io/github/last-commit/bobapanas2/nonton-indo?style=flat-square&color=f5c518" alt="Commit terakhir"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/bobapanas2/nonton-indo?style=flat-square&color=f5c518" alt="Lisensi MIT"></a>
 </p>
 
 <p align="center">
-  <a href="#instalasi">Instalasi</a>
+  <a href="#instalasi"><b>Instalasi</b></a>
   ·
-  <a href="#daftar-plugin">Daftar Plugin</a>
+  <a href="#daftar-sumber">Daftar Sumber</a>
   ·
-  <a href="https://github.com/bobapanas2/nonton-indo/issues">Report Bug</a>
+  <a href="#kenapa-fork-ini-beda">Kenapa Beda</a>
+  ·
+  <a href="https://github.com/bobapanas2/nonton-indo/issues">Lapor Sumber Mati</a>
   ·
   <a href="https://github.com/bobapanas2/nonton-indo/issues">Request Situs</a>
 </p>
@@ -27,49 +26,38 @@
 
 <img src=".github/assets/logo.svg" alt="Logo Nonton Indo" width="96" align="right">
 
-**Nonton Indo** adalah kumpulan plugin [CloudStream 3](https://github.com/recloudstream/cloudstream) untuk situs streaming populer di Indonesia. Plugin ini memungkinkan kamu menonton film, series, dan drama langsung dari aplikasi CloudStream di Android.
+**Nonton Indo** adalah kumpulan plugin [CloudStream 3](https://github.com/recloudstream/cloudstream) untuk menonton **film, series, dan drama subtitle Indonesia** langsung dari Android. Fork ini sengaja dipangkas dan dirawat dengan fokus yang jelas: sumber film dan drama saja, metadata yang rapi, dan domain yang diikuti kalau situsnya pindah.
 
-### Fitur
+## Kenapa fork ini beda
 
-- Film, series, dan drama Indonesia
-- Support multiple server
-- Download support
-- Metadata dilengkapi TMDB (poster, backdrop, sinopsis Indonesia, rating, pemeran, trailer) dengan pencocokan judul + tahun yang ketat
-- Gratis dan open source
-
----
+| | Fork ini |
+|---|---|
+| Isi | Film, series, dan drama subtitle Indonesia saja — **tanpa anime, tanpa konten dewasa** |
+| Metadata | Dilengkapi TMDB: poster, backdrop, sinopsis Bahasa Indonesia, rating, tahun, genre, pemeran, sutradara, dan trailer, dengan pencocokan judul + tahun yang ketat supaya film tidak tertukar |
+| Perawatan | Domain situs dipantau; kalau situs pindah domain, plugin dipindah mengikuti. Status tiap sumber ditulis jujur di tabel di bawah |
+| Update | Plugin diperbarui otomatis dari repository ini setiap ada versi baru |
 
 ## Instalasi
 
-### Prasyarat
+Butuh [CloudStream 3](https://github.com/recloudstream/cloudstream) terpasang di Android.
 
-- [CloudStream 3](https://github.com/recloudstream/cloudstream) terinstall di Android
-
-### Cara Install
-
-1. Buka CloudStream
-2. Masuk ke **Settings** > **Extensions** > **Add repository**
-3. Tempel URL repository berikut:
+1. Buka CloudStream, masuk **Settings** → **Extensions** → **Add repository**
+2. Tempel alamat repository ini:
 
 ```
 https://raw.githubusercontent.com/bobapanas2/nonton-indo/builds/repo.json
 ```
 
-4. Buka repository **Nonton Indo**, lalu install plugin yang diinginkan
-5. Plugin akan diperbarui otomatis saat ada versi baru
+3. Buka repository **Nonton Indo**, lalu pasang plugin yang diinginkan
+4. Selesai — versi baru akan datang sebagai update otomatis
 
----
+## Daftar Sumber
 
-## Daftar Plugin
+Status ditulis apa adanya dari hasil audit terakhir, bukan sekadar klaim:
 
-> ✅ **Stable**: sudah dites dan berjalan normal.
->
-> ⚠️ **Development**: masih tahap pengembangan, sebagian server atau fitur mungkin belum jalan.
->
-> ❌ **Mati**: situs/backend tidak merespons saat diaudit (19 Des 2026).
-
-
-### Film & Series
+- ✅ **Stable** — sudah dites dan berjalan normal
+- ⚠️ **Development** — jalan, tapi sebagian server/fitur mungkin belum sempurna, atau butuh akun
+- ❌ **Mati** — situs/backend tidak merespons saat diaudit
 
 | Plugin | Situs | Status |
 |---|---|---|
@@ -86,21 +74,13 @@ https://raw.githubusercontent.com/bobapanas2/nonton-indo/builds/repo.json
 | <img src="https://www.google.com/s2/favicons?domain=new3.pusatfilm21info.com&sz=16" width="16" height="16"> PusatFilm | new3.pusatfilm21info.com | ✅ Stable |
 | <img src="https://www.google.com/s2/favicons?domain=rebahin21.cloud&sz=16" width="16" height="16"> Rebahin | rebahin21.cloud | ⚠️ Development (ditulis ulang ke Rebahin21; kategori anime/dewasa disaring) |
 
-
-
----
+Menemukan sumber yang mati atau pindah domain? [Laporkan di Issues](https://github.com/bobapanas2/nonton-indo/issues) — sebutkan nama plugin dan judul yang gagal diputar.
 
 ## Cara Build
 
-### Prasyarat
-
-- JDK 17+
-- Android SDK
-
-### Build
+Butuh JDK 17+ dan Android SDK.
 
 ```bash
-# Clone repository
 git clone https://github.com/bobapanas2/nonton-indo.git
 cd nonton-indo
 
@@ -111,59 +91,24 @@ cd nonton-indo
 ./gradlew :Idlix:make
 ```
 
-File `.cs3` akan dihasilkan di folder `build/` masing-masing plugin, misalnya `Idlix/build/Idlix.cs3`.
-
----
+Hasilnya berkas `.cs3` di folder `build/` tiap plugin, misalnya `Idlix/build/Idlix.cs3`. Folder plugin baru di root repository otomatis ikut terdaftar.
 
 ## Kontribusi
 
-Kontribusi sangat diterima. Berikut cara berkontribusi:
+Kontribusi diterima, terutama laporan domain pindah dan perbaikan sumber mati:
 
-1. Fork repository ini
-2. Buat branch baru (`git checkout -b feature/situs-baru`)
-3. Commit perubahan (`git commit -m 'Tambah plugin SitusBaru'`)
-4. Push ke branch (`git push origin feature/situs-baru`)
-5. Buat Pull Request
+1. Fork repository ini dan buat branch baru
+2. Commit perubahanmu dengan pesan yang jelas
+3. Push, lalu buat Pull Request
 
-### Menambah Plugin Baru
-
-1. Buat folder baru di root repository
-2. Buat `build.gradle.kts` dengan konfigurasi plugin
-3. Buat class provider yang extends `MainAPI()`
-4. Buat class plugin yang extends `Plugin()`
-5. Tambahkan plugin ke `settings.gradle.kts`
-
-Lihat contoh plugin yang sudah ada untuk referensi.
-
----
+Plugin baru: buat folder di root, isi `build.gradle.kts`, class provider turunan `MainAPI()`, dan class plugin turunan `Plugin()` — contohnya lihat plugin yang sudah ada. Sumber anime/dewasa tidak diterima di fork ini, sesuai fokusnya.
 
 ## Disclaimer
 
-- Plugin ini hanya menyediakan interface untuk mengakses situs publik
-- Konten disediakan oleh situs pihak ketiga, bukan oleh kami
-- Gunakan dengan bijak dan sesuai hukum yang berlaku
+Plugin ini hanya antarmuka untuk mengakses situs publik; konten disediakan situs pihak ketiga, bukan oleh repository ini. Gunakan dengan bijak dan sesuai hukum yang berlaku.
 
----
+## Lisensi & Kredit
 
-## Lisensi
+Lisensi [MIT](LICENSE).
 
-MIT License - lihat [LICENSE](LICENSE) untuk detail.
-
----
-
-## Credit
-
-- [CloudStream 3](https://github.com/recloudstream/cloudstream) - Platform
-- [hexated](https://github.com/hexated/cloudstream-extensions-hexated) - Referensi extension
-
----
-
-## Star History
-
-<a href="https://star-history.com/#bobapanas2/nonton-indo&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=bobapanas2/nonton-indo&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=bobapanas2/nonton-indo&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=bobapanas2/nonton-indo&type=Date" />
-  </picture>
-</a>
+Fork ini berangkat dari [ExtremeBoyGG/nonton-indo](https://github.com/ExtremeBoyGG/nonton-indo) — terima kasih kepada pembuat asalnya atas fondasi plugin-pluginnya. Terima kasih juga kepada [CloudStream 3](https://github.com/recloudstream/cloudstream) sebagai platformnya dan [hexated](https://github.com/hexated/cloudstream-extensions-hexated) sebagai referensi extension. Metadata dilengkapi data dari TMDB.
