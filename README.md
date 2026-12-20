@@ -71,6 +71,7 @@
 | <img src=".github/assets/icons/Rebahin.png" width="20" height="20"> Rebahin | [rebahin21.cloud](https://rebahin21.cloud) | ✅ Stable |
 | <img src=".github/assets/icons/SarangFilm21.png" width="20" height="20"> SarangFilm21 | [sarangfilm.global](https://sarangfilm.global) | ✅ Stable |
 | <img src=".github/assets/icons/Savefilm21.png" width="20" height="20"> Savefilm21 | [new13.savefilm21info.com](https://new13.savefilm21info.com) | ✅ Stable |
+| <img src=".github/assets/icons/Terbit21.png" width="20" height="20"> Terbit21 | [terbit21official.onl](https://terbit21official.onl) | ✅ Stable |
 | <img src=".github/assets/icons/WgFilm21.webp" width="20" height="20"> WgFilm21 | [alternatif5.wgfilm21.net](https://alternatif5.wgfilm21.net) | ✅ Stable |
 
 ## Terima Kasih
