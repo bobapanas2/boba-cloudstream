@@ -1,9 +1,9 @@
-version = 3
+version = 4
 
 cloudstream {
     language = "id"
     authors = listOf("Boba CloudStream")
-    description = "Film dan serial TV subtitle Indonesia dari DrakorID Top"
+    description = "Film, serial TV, & drama Korea subtitle Indonesia dari https://indo.drakor-id.top"
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "AsianDrama", "Anime")
     iconUrl = "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/DrakorIDTop.png"

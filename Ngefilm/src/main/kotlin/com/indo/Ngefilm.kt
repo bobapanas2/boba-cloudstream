@@ -529,12 +529,16 @@ class Ngefilm : MainAPI() {
             val m3u8Url = Regex("""['"]file['"]\s*:\s*['"]((?:[^'"]|\\.)*+)['"]""").find(result)?.groupValues?.getOrNull(1)
                 ?: Regex("""https?://[^\s"'<>]+\.m3u8[^\s"'<>]*""").find(result)?.value ?: return
 
-            val links = M3u8Helper.generateM3u8(
+            val hasSplitAudio = runCatching {
+                app.get(m3u8Url, headers = mapOf("Referer" to url), timeout = 12L).text
+                    .contains("#EXT-X-MEDIA:TYPE=AUDIO", ignoreCase = true)
+            }.getOrDefault(false)
+            val links = if (hasSplitAudio) emptyList() else M3u8Helper.generateM3u8(
                 source = "VidHide",
                 streamUrl = m3u8Url,
                 referer = url,
                 headers = mapOf("Referer" to url)
-            )
+            ).filterNot { it.url.contains("iframes-", ignoreCase = true) }
             if (links.isNotEmpty()) {
                 links.forEach { callback(it) }
             } else {

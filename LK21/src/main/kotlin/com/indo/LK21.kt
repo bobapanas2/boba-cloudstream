@@ -672,11 +672,15 @@ class LK21 : MainAPI() {
                             val fileUrl = try { JSONObject(verifyRes).optString("fileUrl") } catch (e: Exception) { null }
                             if (!fileUrl.isNullOrBlank()) {
                                 try {
-                                    val m3u8Links = com.lagradost.cloudstream3.utils.M3u8Helper.generateM3u8(
+                                    val hasSplitAudio = runCatching {
+                                        app.get(fileUrl, headers = mapOf("Referer" to "https://playcdn.de/"), timeout = 12L).text
+                                            .contains("#EXT-X-MEDIA:TYPE=AUDIO", ignoreCase = true)
+                                    }.getOrDefault(false)
+                                    val m3u8Links = if (hasSplitAudio) emptyList() else com.lagradost.cloudstream3.utils.M3u8Helper.generateM3u8(
                                         this.name,
                                         fileUrl,
                                         "https://playcdn.de/"
-                                    )
+                                    ).filterNot { it.url.contains("iframes-", ignoreCase = true) }
                                     if (m3u8Links.isNotEmpty()) {
                                         m3u8Links.forEach { counting(it) }
                                     } else {

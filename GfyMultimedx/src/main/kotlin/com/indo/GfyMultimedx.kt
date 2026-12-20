@@ -546,13 +546,18 @@ class GfyMultimedx : MainAPI() {
                             streamType.startsWith("video/")
                         when {
                             isHls -> {
-                                val m3u8Links = runCatching {
+                                val hlsHeaders = streamHeaders(reqHeaders)
+                                val hasSplitAudio = runCatching {
+                                    app.get(streamUrl, headers = hlsHeaders, timeout = 12L).text
+                                        .contains("#EXT-X-MEDIA:TYPE=AUDIO", ignoreCase = true)
+                                }.getOrDefault(false)
+                                val m3u8Links = if (hasSplitAudio) emptyList() else runCatching {
                                     M3u8Helper.generateM3u8(
                                         source = this.name,
                                         streamUrl = streamUrl,
                                         referer = data,
-                                        headers = streamHeaders(reqHeaders)
-                                    )
+                                        headers = hlsHeaders
+                                    ).filterNot { it.url.contains("iframes-", ignoreCase = true) }
                                 }.getOrDefault(emptyList())
                                 if (m3u8Links.isNotEmpty()) {
                                     m3u8Links.forEach { counting(it) }

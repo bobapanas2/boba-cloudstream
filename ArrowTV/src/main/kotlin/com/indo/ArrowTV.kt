@@ -264,9 +264,13 @@ class ArrowTV(private val appContext: Context) : TmdbProvider() {
         } catch (e: Exception) {
             Log.d(TAG, "subtitles failed: $e")
             null
-        }.orEmpty().filter { !it.url.isNullOrBlank() && !it.lang.isNullOrBlank() }
+        }.orEmpty()
 
-        subs.map { languageName(it.lang!!) to it.url!! }
+        subs.mapNotNull {
+            val lang = it.lang?.takeIf { l -> l.isNotBlank() } ?: return@mapNotNull null
+            val subUrl = it.url?.takeIf { u -> u.isNotBlank() } ?: return@mapNotNull null
+            languageName(lang) to subUrl
+        }
             .sortedBy { it.first }
             .distinctBy { it.second }
             .forEach { (language, url) ->

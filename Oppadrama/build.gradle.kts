@@ -1,9 +1,9 @@
-version = 14
+version = 15
 
 cloudstream {
     language = "id"
     authors = listOf("Boba CloudStream")
-    description = "Drama Asia dari Oppadrama"
+    description = "Drama Korea, China, Jepang, & film Asia subtitle Indonesia dari https://oppadrama.io"
     status = 1
     tvTypes = listOf("AsianDrama", "TvSeries", "Movie")
     iconUrl = "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Oppadrama.png"

@@ -651,13 +651,17 @@ class LayarAsia : MainAPI() {
                     else -> Qualities.Unknown.value
                 }
 
-                val links = try {
+                val hasSplitAudio = runCatching {
+                    app.get(m3u8Url, headers = mapOf("Referer" to "https://$domain/"), timeout = 12L).text
+                        .contains("#EXT-X-MEDIA:TYPE=AUDIO", ignoreCase = true)
+                }.getOrDefault(false)
+                val links = if (hasSplitAudio) emptyList() else try {
                     M3u8Helper.generateM3u8(
                         "Byse",
                         m3u8Url,
                         "https://$domain/",
                         headers = mapOf("Referer" to "https://$domain/")
-                    )
+                    ).filterNot { it.url.contains("iframes-", ignoreCase = true) }
                 } catch (_: Exception) {
                     emptyList()
                 }
@@ -715,13 +719,17 @@ class LayarAsia : MainAPI() {
             val json = JSONObject(decryptedJson)
             val masterM3u8 = json.optString("cfNative").ifBlank { null } ?: json.optString("source").ifBlank { null } ?: return false
 
-            val links = try {
+            val hasSplitAudio = runCatching {
+                app.get(masterM3u8, headers = mapOf("Referer" to "https://$domain/"), timeout = 12L).text
+                    .contains("#EXT-X-MEDIA:TYPE=AUDIO", ignoreCase = true)
+            }.getOrDefault(false)
+            val links = if (hasSplitAudio) emptyList() else try {
                 M3u8Helper.generateM3u8(
                     "UPNShare",
                     masterM3u8,
                     "https://$domain/",
                     headers = mapOf("Referer" to "https://$domain/")
-                )
+                ).filterNot { it.url.contains("iframes-", ignoreCase = true) }
             } catch (_: Exception) {
                 emptyList()
             }
