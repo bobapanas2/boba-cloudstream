@@ -2,6 +2,8 @@ package com.indo
 
 import android.app.AlertDialog
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -10,6 +12,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import org.jsoup.Jsoup
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -25,6 +30,7 @@ import java.util.Locale
 object DrakorIDToAuth {
     private const val MAIN_URL = "https://drakorid.to"
     private const val LOGIN_URL = "https://drakorid.to/login.html"
+    private const val ACCOUNT_URL = "https://drakorid.to/akun.html"
     private const val PREFS = "nonton_indo_prefs"
     private const val KEY_SESSION = "drakoridto_session_cookie"
     private const val KEY_SESSION_UA = "drakoridto_session_ua"
@@ -132,6 +138,83 @@ object DrakorIDToAuth {
         return "Status: sudah login$whenText$extra."
     }
 
+    /**
+     * Ambil ringkasan akun (email, status/paket, masa aktif/sisa premium)
+     * langsung dari halaman resmi /akun.html memakai sesi lokal perangkat.
+     * Password sengaja tidak pernah dibaca, disimpan, atau ditampilkan.
+     */
+    private fun fetchAccountSummary(context: Context, onResult: (String) -> Unit) {
+        val cookie = sessionCookie(context)
+        if (cookie.isNullOrBlank()) {
+            onResult("Belum login.")
+            return
+        }
+        val ua = sessionUserAgent(context)
+            ?: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
+        val handler = Handler(Looper.getMainLooper())
+        Thread {
+            val summary = try {
+                val conn = (URL(ACCOUNT_URL).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    instanceFollowRedirects = true
+                    connectTimeout = 10_000
+                    readTimeout = 10_000
+                    setRequestProperty("Cookie", cookie)
+                    setRequestProperty("User-Agent", ua)
+                    setRequestProperty("Referer", "$MAIN_URL/")
+                    setRequestProperty("Accept", "text/html,application/xhtml+xml")
+                }
+                val code = conn.responseCode
+                val finalUrl = conn.url?.toString().orEmpty()
+                val body = runCatching {
+                    (if (code in 200..399) conn.inputStream else conn.errorStream)
+                        ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                }.getOrDefault("")
+                conn.disconnect()
+
+                if (finalUrl.contains("/login", ignoreCase = true) ||
+                    body.contains("name=\"password\"", ignoreCase = true) && body.contains("login", ignoreCase = true)
+                ) {
+                    "Info akun: sesi sudah habis / perlu login ulang."
+                } else {
+                    val doc = Jsoup.parse(body)
+                    // Buang elemen skrip/gaya & input password agar aman.
+                    doc.select("script, style, nav, footer, input[type=password]").remove()
+                    val text = doc.body()?.text().orEmpty()
+                    val email = Regex("""[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}""")
+                        .find(text)?.value
+                    val lines = doc.select("p, li, div, span, td, th, h1, h2, h3, h4, h5, strong, small")
+                        .map { it.ownText().ifBlank { it.text() }.trim() }
+                        .filter { it.length in 3..120 }
+                        .distinct()
+                    val keywords = listOf(
+                        "premium", "vip", "aktif", "berakhir", "expired",
+                        "masa aktif", "sisa", "paket", "langganan", "hari", "status", "member"
+                    )
+                    val matched = lines.filter { line ->
+                        val lower = line.lowercase()
+                        !lower.contains("password") && !lower.contains("kata sandi") &&
+                            keywords.any { it in lower }
+                    }.take(6)
+                    buildString {
+                        append("Info akun (dari /akun.html):")
+                        if (!email.isNullOrBlank()) append("\n• Email: ").append(email)
+                        if (matched.isNotEmpty()) {
+                            matched.forEach { append("\n• ").append(it) }
+                        } else if (email.isNullOrBlank()) {
+                            append("\n• Sesi aktif (HTTP ").append(code)
+                                .append("). Tekan \"Buka halaman akun\" untuk melihat detail lengkap.")
+                        }
+                        append("\n• Password: tidak disimpan/ditampilkan demi keamanan.")
+                    }
+                }
+            } catch (e: Exception) {
+                "Info akun gagal dimuat: ${e.message ?: "koneksi bermasalah"}."
+            }
+            handler.post { onResult(summary) }
+        }.start()
+    }
+
     fun showSettings(context: Context) {
         val pad = (16 * context.resources.displayMetrics.density).toInt()
         val layout = LinearLayout(context).apply {
@@ -139,50 +222,109 @@ object DrakorIDToAuth {
             setPadding(pad, pad, pad, pad)
         }
         val status = TextView(context)
+        val accountInfo = TextView(context).apply {
+            setPadding(0, pad / 2, 0, pad / 2)
+        }
         val loginButton = Button(context).apply {
             text = "Login lewat halaman situs"
+        }
+        val refreshAccountButton = Button(context).apply {
+            text = "Cek info akun & sisa premium"
+        }
+        val openAccountButton = Button(context).apply {
+            text = "Buka halaman akun"
         }
         val logoutButton = Button(context).apply {
             text = "Keluar / hapus sesi"
         }
         val note = TextView(context).apply {
+            setPadding(0, pad / 2, 0, 0)
             text = "Login dilakukan langsung di halaman resmi drakorid.to lewat WebView perangkat ini. " +
-                "Setelah berhasil masuk dan halaman utama/profil terbuka, tekan " +
-                "\"Sudah login, simpan sesi\". Sesi hanya disimpan lokal di perangkatmu " +
-                "dan dipakai sesuai hak akunmu. Bila sesi habis, login ulang lewat tombol ini."
+                "Password tidak pernah disentuh, disimpan, atau ditampilkan. " +
+                "Gunakan login resmi di tiap perangkat sesuai ketentuan paket akunmu. " +
+                "Bila sesi habis, login ulang lewat tombol di atas."
+        }
+
+        fun loadAccountIfLoggedIn() {
+            if (sessionCookie(context) != null) {
+                accountInfo.visibility = android.view.View.VISIBLE
+                accountInfo.text = "Memuat info akun dari drakorid.to..."
+                fetchAccountSummary(context) { summary ->
+                    accountInfo.text = summary
+                }
+            } else {
+                accountInfo.visibility = android.view.View.GONE
+                accountInfo.text = ""
+            }
         }
 
         fun refreshStatus(message: String? = null) {
             status.text = message ?: statusText(context)
-            logoutButton.visibility =
-                if (sessionCookie(context) != null) android.view.View.VISIBLE
-                else android.view.View.GONE
+            val loggedIn = sessionCookie(context) != null
+            val vis = if (loggedIn) android.view.View.VISIBLE else android.view.View.GONE
+            refreshAccountButton.visibility = vis
+            openAccountButton.visibility = vis
+            logoutButton.visibility = vis
         }
 
         loginButton.setOnClickListener {
             showWebLogin(context) { message ->
                 refreshStatus(message)
+                loadAccountIfLoggedIn()
                 Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             }
+        }
+        refreshAccountButton.setOnClickListener {
+            loadAccountIfLoggedIn()
+        }
+        openAccountButton.setOnClickListener {
+            showAccountWebView(context)
         }
         logoutButton.setOnClickListener {
             clearSession(context)
             val message = "Sudah keluar. Sesi drakorid.to di perangkat ini dihapus."
             refreshStatus(message)
+            loadAccountIfLoggedIn()
             Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }
 
         layout.addView(status)
+        layout.addView(accountInfo)
         layout.addView(loginButton)
+        layout.addView(refreshAccountButton)
+        layout.addView(openAccountButton)
         layout.addView(logoutButton)
         layout.addView(note)
         refreshStatus()
+        loadAccountIfLoggedIn()
 
         AlertDialog.Builder(context)
-            .setTitle("DrakorID — Login")
+            .setTitle("DrakorID — Akun & Login")
             .setView(ScrollView(context).apply { addView(layout) })
             .setNegativeButton("Tutup", null)
             .show()
+    }
+
+    private fun showAccountWebView(context: Context) {
+        val webView = WebView(context)
+        webView.settings.javaScriptEnabled = true
+        webView.settings.domStorageEnabled = true
+        webView.webViewClient = WebViewClient()
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(webView, true)
+        sessionCookieMap(context).forEach { (k, v) ->
+            cm.setCookie(MAIN_URL, "$k=$v; Path=/")
+        }
+        cm.flush()
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("Akun drakorid.to")
+            .setView(webView)
+            .setNegativeButton("Tutup", null)
+            .create()
+        dialog.setOnDismissListener { webView.destroy() }
+        dialog.show()
+        webView.loadUrl(ACCOUNT_URL)
     }
 
     fun showWebLogin(context: Context, onDone: (String) -> Unit) {

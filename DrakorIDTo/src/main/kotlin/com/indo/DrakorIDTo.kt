@@ -420,7 +420,7 @@ class DrakorIDTo : MainAPI() {
         if (!foundAny) {
             val detail = buildString {
                 if (lastAlert.isNotBlank()) append(lastAlert)
-                else append("Tautan putar DrakorID To belum ditemukan.")
+                else append("Tautan putar DrakorID belum ditemukan.")
                 if (lastDiag.isNotBlank()) append(" [$lastDiag]")
             }
             throw ErrorLoadingException(detail)
