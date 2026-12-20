@@ -532,25 +532,57 @@ class LayarAsia : MainAPI() {
 
         val iframes = mutableListOf<String>()
 
-        // 1. Direct iframe in embed_holder, pembed, player-embed
-        doc.select("#embed_holder iframe[src], #pembed iframe[src], .player-embed iframe[src]").forEach {
-            val src = it.attr("src").trim()
-            if (src.isNotBlank() && !src.startsWith("about:") && !src.startsWith("javascript:")) {
-                iframes.add(fixUrl(src))
+        // 1. Direct iframe di berbagai kontainer (termasuk data-src / lazy-load)
+        doc.select(
+            "#embed_holder iframe, #pembed iframe, .player-embed iframe, " +
+                ".video-content iframe, .entry-content iframe, .player iframe, iframe[src], iframe[data-src]"
+        ).forEach { el ->
+            val src = el.attr("src")
+                .ifBlank { el.attr("data-src") }
+                .ifBlank { el.attr("data-lazy-src") }
+                .trim()
+            if (src.isNotBlank() &&
+                !src.startsWith("about:") &&
+                !src.startsWith("javascript:") &&
+                !src.contains("youtube.com", true) &&
+                !src.contains("youtu.be", true) &&
+                !src.contains("histats", true)
+            ) {
+                fixUrlNull(src)?.let { iframes.add(it) }
             }
         }
 
-        // 2. Mirror select options
-        doc.select("select.mirror option, select[name='mirror'] option").forEach { opt ->
-            val valStr = opt.attr("value").trim()
-            extractSrcFromOption(valStr)?.let { iframes.add(fixUrl(it)) }
+        // 2. Mirror select options / tombol server alternatif
+        doc.select("select.mirror option, select[name='mirror'] option, [data-embed], [data-video]").forEach { opt ->
+            val valStr = opt.attr("value")
+                .ifBlank { opt.attr("data-embed") }
+                .ifBlank { opt.attr("data-video") }
+                .trim()
+            extractSrcFromOption(valStr)?.let { fixUrlNull(it) }?.let { iframes.add(it) }
+        }
+
+        val uniqueIframes = iframes.distinct()
+        if (uniqueIframes.isEmpty()) {
+            throw ErrorLoadingException(
+                "Tautan LayarAsia tidak ditemukan (0 pemutar di halaman ini). " +
+                    "Coba cek ulang verifikasi di pengaturan plugin (⚙) atau buka lewat plugin lain."
+            )
         }
 
         var foundAny = false
-        val counting: (ExtractorLink) -> Unit = { foundAny = true; callback(it) }
-        for (src in iframes.distinct()) {
+        val seenUrls = mutableSetOf<String>()
+        val counting: (ExtractorLink) -> Unit = { link ->
+            if (seenUrls.add(link.url)) {
+                foundAny = true
+                callback(link)
+            }
+        }
+        val hostsTried = mutableListOf<String>()
+        for (src in uniqueIframes) {
+            val h = hostOf(src).ifBlank { src.take(32) }
+            hostsTried.add(h)
             runCatching {
-                when {
+                val ok = when {
                     src.contains("byse") || src.contains("bysesukior") -> {
                         extractByse(src, subtitleCallback, counting)
                     }
@@ -558,30 +590,205 @@ class LayarAsia : MainAPI() {
                         extractUpns(src, subtitleCallback, counting)
                     }
                     src.contains("abyssplayer") || src.contains("hydrax") || src.contains("abyss.to") || src.contains("playhydrax") -> {
-                        extractAbyss(src, data, subtitleCallback, counting)
+                        val normSrc = src.replace("playhydrax.com", "abyssplayer.com")
+                        val vid = Regex("""[?&]v=([A-Za-z0-9_-]+)""").find(normSrc)?.groupValues?.getOrNull(1)
+                        extractAbyss(normSrc, data, subtitleCallback, counting) ||
+                            (vid != null && extractAbyss("https://player.abyssplayer.com/$vid", data, subtitleCallback, counting))
                     }
-                    else -> {
-                        loadExtractor(src, data, subtitleCallback, counting)
+                    src.contains("voe.", true) -> {
+                        extractVoe(src, data, counting)
+                    }
+                    else -> false
+                }
+                if (!ok) {
+                    val before = seenUrls.size
+                    loadExtractor(src, data, subtitleCallback, counting)
+                    if (seenUrls.size == before) {
+                        extractPackedMedia(src, data, counting)
                     }
                 }
             }
         }
 
-        return foundAny
+        if (!foundAny) {
+            throw ErrorLoadingException(
+                "Tautan LayarAsia gagal diambil dari server (${hostsTried.distinct().joinToString(", ")})."
+            )
+        }
+        return true
     }
 
     private fun extractSrcFromOption(valStr: String): String? {
         if (valStr.isBlank()) return null
-        val directMatch = Regex("""src\s*=\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE).find(valStr)?.groupValues?.getOrNull(1)
-            ?: if (valStr.startsWith("http")) valStr else null
-        if (!directMatch.isNullOrBlank()) return directMatch
+        val cleaned = valStr.replace("&amp;", "&").trim()
+        val directMatch = Regex("""src\s*=\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE).find(cleaned)?.groupValues?.getOrNull(1)
+            ?: if (cleaned.startsWith("http") || cleaned.startsWith("//")) cleaned else null
+        if (!directMatch.isNullOrBlank()) return directMatch.trim()
 
         return try {
-            val decoded = String(android.util.Base64.decode(valStr, android.util.Base64.DEFAULT), Charsets.UTF_8)
+            val decoded = String(android.util.Base64.decode(cleaned, android.util.Base64.DEFAULT), Charsets.UTF_8)
+                .replace("&amp;", "&")
             Regex("""src\s*=\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE).find(decoded)?.groupValues?.getOrNull(1)?.trim()
-                ?: if (decoded.startsWith("http")) decoded.trim() else null
+                ?: if (decoded.startsWith("http") || decoded.startsWith("//")) decoded.trim() else null
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private suspend fun extractVoe(
+        embedUrl: String,
+        refererUrl: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            var html = fetchText(embedUrl, mapOf("Referer" to refererUrl))
+            var finalUrl = embedUrl
+            val redir = Regex("""window\.location\.href\s*=\s*['"](https?://[^'"]+)['"]""")
+                .find(html)?.groupValues?.getOrNull(1)
+            if (redir != null) {
+                finalUrl = redir
+                html = fetchText(redir, mapOf("Referer" to embedUrl))
+            }
+            val jsonTag = Regex(
+                """<script\s+type="application/json"[^>]*>([\s\S]*?)</script>""",
+                RegexOption.IGNORE_CASE
+            ).find(html)?.groupValues?.getOrNull(1)?.trim() ?: return false
+            val encoded = org.json.JSONArray(jsonTag).optString(0)
+            if (encoded.isBlank()) return false
+            val rot13 = buildString(encoded.length) {
+                for (c in encoded) {
+                    append(
+                        when (c) {
+                            in 'A'..'Z' -> ('A'.code + (c.code - 'A'.code + 13) % 26).toChar()
+                            in 'a'..'z' -> ('a'.code + (c.code - 'a'.code + 13) % 26).toChar()
+                            else -> c
+                        }
+                    )
+                }
+            }
+            val stripped = rot13.replace(Regex("""(@\$|\^\^|~@|%\?|\*~|!!|#&)"""), "")
+            val step1 = String(android.util.Base64.decode(stripped, android.util.Base64.DEFAULT), Charsets.UTF_8)
+            val shifted = buildString(step1.length) {
+                for (c in step1) append((c.code - 3).toChar())
+            }.reversed()
+            val decoded = String(android.util.Base64.decode(shifted, android.util.Base64.DEFAULT), Charsets.UTF_8)
+            val json = JSONObject(decoded)
+            val origin = runCatching {
+                java.net.URI(finalUrl).let { "${it.scheme}://${it.host}" }
+            }.getOrDefault("https://voe.sx")
+            val linkHeaders = mapOf(
+                "Referer" to "$origin/",
+                "Origin" to origin,
+                "Accept" to "*/*"
+            )
+            var emitted = false
+            val hls = json.optString("source").takeIf { it.startsWith("http") }
+            if (hls != null) {
+                val hasSplit = runCatching {
+                    app.get(hls, headers = linkHeaders, timeout = 12L).text
+                        .contains("#EXT-X-MEDIA:TYPE=AUDIO", ignoreCase = true)
+                }.getOrDefault(false)
+                if (hasSplit) {
+                    callback(newExtractorLink("VOE", "VOE", hls, type = ExtractorLinkType.M3U8) {
+                        this.referer = "$origin/"
+                        this.headers = linkHeaders
+                    })
+                } else {
+                    M3u8Helper.generateM3u8("VOE", hls, referer = "$origin/", headers = linkHeaders)
+                        .filterNot { it.url.contains("iframes-", ignoreCase = true) }
+                        .forEach(callback)
+                }
+                emitted = true
+            }
+            val mp4 = json.optString("direct_access_url").takeIf { it.startsWith("http") }
+            if (mp4 != null) {
+                callback(newExtractorLink("VOE MP4", "VOE MP4", mp4, type = ExtractorLinkType.VIDEO) {
+                    this.quality = Qualities.P720.value
+                    this.referer = "$origin/"
+                    this.headers = linkHeaders
+                })
+                emitted = true
+            }
+            emitted
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun extractPackedMedia(
+        embedUrl: String,
+        refererUrl: String,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val html = runCatching { fetchText(embedUrl, mapOf("Referer" to refererUrl)) }.getOrNull() ?: return
+        val combined = buildString {
+            append(html)
+            Regex("""eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\.split\('\|'\),0,\{\}\)\)""")
+                .findAll(html).forEach { m ->
+                    unpackPacker(m.value)?.let { append('\n').append(it) }
+                }
+        }.replace("\\/", "/")
+        val origin = runCatching {
+            java.net.URI(embedUrl).let { "${it.scheme}://${it.host}" }
+        }.getOrDefault(embedUrl)
+        val urls = Regex("""https?://[^"'\\\s<>]+?(?:\.m3u8|\.mp4)(?:\?[^"'\\\s<>]*)?""", RegexOption.IGNORE_CASE)
+            .findAll(combined).map { it.value }
+            .filterNot {
+                val lower = it.lowercase()
+                lower.contains("test-videos.co.uk") ||
+                    lower.contains("bigbuckbunny") ||
+                    lower.contains("iframes-")
+            }
+            .distinct().take(4).toList()
+        val reqHeaders = mapOf("Referer" to "$origin/", "Origin" to origin, "Accept" to "*/*")
+        for (url in urls) {
+            if (url.contains(".m3u8", true)) {
+                val hasSplit = runCatching {
+                    app.get(url, headers = reqHeaders, timeout = 12L).text
+                        .contains("#EXT-X-MEDIA:TYPE=AUDIO", ignoreCase = true)
+                }.getOrDefault(false)
+                if (hasSplit) {
+                    callback(newExtractorLink(name, name, url, type = ExtractorLinkType.M3U8) {
+                        this.referer = "$origin/"
+                        this.headers = reqHeaders
+                    })
+                } else {
+                    M3u8Helper.generateM3u8(name, url, referer = "$origin/", headers = reqHeaders)
+                        .filterNot { it.url.contains("iframes-", ignoreCase = true) }
+                        .forEach(callback)
+                }
+            } else {
+                callback(newExtractorLink(name, name, url, type = ExtractorLinkType.VIDEO) {
+                    this.quality = Qualities.Unknown.value
+                    this.referer = "$origin/"
+                    this.headers = reqHeaders
+                })
+            }
+        }
+    }
+
+    private fun unpackPacker(packed: String): String? {
+        val match = Regex(
+            """\}\('(.*)',\s*(\d+),\s*(\d+),\s*'(.*?)'\.split\('\|'\)""",
+            RegexOption.DOT_MATCHES_ALL
+        ).find(packed) ?: return null
+        val payload = match.groupValues[1]
+        val radix = match.groupValues[2].toIntOrNull() ?: return null
+        val symtab = match.groupValues[4].split('|')
+        if (radix < 2 || radix > 62) return null
+        val alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        fun parseToken(token: String): Int {
+            var num = 0
+            for (ch in token) {
+                val idx = alphabet.indexOf(ch)
+                if (idx < 0 || idx >= radix) return -1
+                num = num * radix + idx
+            }
+            return num
+        }
+        return Regex("""\b\w+\b""").replace(payload) { mr ->
+            val idx = parseToken(mr.value)
+            if (idx in symtab.indices && symtab[idx].isNotEmpty()) symtab[idx] else mr.value
         }
     }
 

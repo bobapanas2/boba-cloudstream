@@ -44,7 +44,8 @@ data class TmdbMetadata(
     val duration: Int? = null,
     val director: String? = null,
     val trailerUrl: String? = null,
-    val replaceArtwork: Boolean = false
+    val replaceArtwork: Boolean = false,
+    val matchedSeason: Int? = null
 )
 
 object TmdbHelper {
@@ -125,6 +126,12 @@ object TmdbHelper {
             }
             response.syncData["tmdb"] = meta.tmdbId.toString()
             if (!isMovie && response is TvSeriesLoadResponse) {
+                val ms = meta.matchedSeason
+                if (ms != null && ms >= 2 && response.episodes.isNotEmpty() &&
+                    response.episodes.all { (it.season ?: 1) == 1 }
+                ) {
+                    response.episodes.forEach { it.season = ms }
+                }
                 enrichEpisodes(response, meta.tmdbId)
             }
         } catch (_: Exception) {
@@ -264,13 +271,31 @@ object TmdbHelper {
         cache[cacheKey]?.let { return it }
         if (cacheKey in missCache) return null
 
-        val result = try {
+        var result = try {
             fetchMetadata(cleanTitle, isMovie, year, season, originHint)
         } catch (_: Exception) {
             // Kegagalan jaringan/parsing bukan bukti tidak ada kandidat:
             // jangan simpan sebagai miss agar percobaan berikutnya bisa
             // mencoba lagi, bukan terkunci null selamanya.
             return null
+        }
+        // Fallback khusus serial (!isMovie): bila situs hanya menulis angka
+        // musim di akhir judul tanpa kata "Season" (mis. "Good Partner 2",
+        // "Squid Game 2", "Family Matters 2", "Weak Hero Class 2"), coba
+        // lepaskan suffix angka/Class itu HANYA bila judul penuh gagal
+        // dan wajib lolos verifikasi season_number == N di TMDB.
+        if (result == null && !isMovie && season == null) {
+            val suffixMatch = Regex("""(?i)^(.+?)\s+(?:class|part|cour|vol\.?)\s*0*(\d{1,2})\s*$""").find(cleanTitle)
+                ?: Regex("""^(.+?)\s+([2-9]|1\d)\s*$""").find(cleanTitle)
+            if (suffixMatch != null) {
+                val baseTitle = suffixMatch.groupValues[1].trim().trim('-', ':', ' ')
+                val guessedSeason = suffixMatch.groupValues[2].toIntOrNull()?.takeIf { it in 2..19 }
+                if (baseTitle.isNotBlank() && normalize(baseTitle).isNotBlank() && guessedSeason != null) {
+                    result = runCatching {
+                        fetchMetadata(baseTitle, false, year, guessedSeason, originHint, requireSeason = true)
+                    }.getOrNull()
+                }
+            }
         }
         if (cache.size > 500) cache.clear()
         if (missCache.size > 500) missCache.clear()
@@ -283,21 +308,23 @@ object TmdbHelper {
         isMovie: Boolean,
         year: Int?,
         season: Int? = null,
-        originHint: String? = null
+        originHint: String? = null,
+        requireSeason: Boolean = false
     ): TmdbMetadata? {
         val type = if (isMovie) "movie" else "tv"
         val wanted = normalize(title)
 
         var candidate: JSONObject? = null
         var seasonMatched = false
-        // Musim >=2 didahulukan: judul sama beda negara bisa tayang
-        // pertama pada tahun yang sama dengan musim judul ini
-        // (Family Matters Kuwait S1 2026 vs Korea S2 2026). Yang
-        // musim ke-N-nya tayang tahun situs adalah judulnya.
-        if (!isMovie && season != null && season >= 2 && year != null) {
+        // Musim >=2 didahulukan (termasuk saat year == null): judul sama
+        // beda negara bisa tayang pertama pada tahun yang sama dengan musim
+        // judul ini (Family Matters Kuwait S1 2026 vs Korea S2 2026). Yang
+        // benar-benar punya season N (dan cocok tahun bila diketahui) menang.
+        if (!isMovie && season != null && season >= 2) {
             candidate = seasonCandidate(title, wanted, season, year, originHint)
             seasonMatched = candidate != null
         }
+        if (requireSeason && !seasonMatched) return null
         // Cari di en-US dulu (di id-ID, judul Asia sering dikembalikan
         // dalam aksara Hangul/Hanzi/Thai sehingga gagal dicocokkan ketat),
         // lalu id-ID sebagai cadangan judul Indonesia.
@@ -465,8 +492,7 @@ object TmdbHelper {
 
         return TmdbMetadata(
             tmdbId = tmdbId,
-            title = detail.optString("title").ifBlank { null }
-                ?: detail.optString("name").ifBlank { null },
+            title = detail.str("title") ?: detail.str("name"),
             plot = plot,
             posterUrl = if (validPath(posterPath)) "$IMG_W780$posterPath" else null,
             backgroundPosterUrl = if (validPath(backdropPath)) "$IMG_W1280$backdropPath" else null,
@@ -477,12 +503,13 @@ object TmdbHelper {
             duration = duration,
             director = director,
             trailerUrl = trailerUrl,
-            replaceArtwork = seasonMatched
+            replaceArtwork = seasonMatched,
+            matchedSeason = if (seasonMatched) season else null
         )
     }
 
     private suspend fun seasonCandidate(
-        title: String, wanted: String, season: Int, year: Int, originHint: String?
+        title: String, wanted: String, season: Int, year: Int?, originHint: String?
     ): JSONObject? {
         val searchUrl = "$BASE_URL/search/tv?api_key=$API_KEY" +
             "&query=${URLEncoder.encode(title, "UTF-8")}&language=en-US"
@@ -510,15 +537,22 @@ object TmdbHelper {
                 app.get("$BASE_URL/tv/$id?api_key=$API_KEY&language=en-US", timeout = 15L)
             }.getOrNull() ?: continue
             if (detailResp.code != 200) continue
-            val seasons = JSONObject(detailResp.text).optJSONArray("seasons") ?: continue
-            var hit = false
+            val dJson = JSONObject(detailResp.text)
+            val seasons = dJson.optJSONArray("seasons") ?: continue
+            val firstAirYear = dJson.str("first_air_date")?.take(4)?.toIntOrNull()
+            var hasSeason = false
+            var yearHit = (year == null)
             for (i in 0 until seasons.length()) {
                 val sObj = seasons.optJSONObject(i) ?: continue
                 if (sObj.optInt("season_number", -1) != season) continue
-                val airYear = sObj.str("air_date")?.take(4)?.toIntOrNull() ?: continue
-                if (kotlin.math.abs(airYear - year) <= 1) hit = true
+                hasSeason = true
+                if (year != null) {
+                    val airYear = sObj.str("air_date")?.take(4)?.toIntOrNull()
+                    if (airYear != null && kotlin.math.abs(airYear - year) <= 1) yearHit = true
+                    else if (firstAirYear != null && firstAirYear == year) yearHit = true
+                }
             }
-            if (hit) matches.add(item)
+            if (hasSeason && yearHit) matches.add(item)
         }
         return if (matches.size == 1) matches[0] else null
     }
