@@ -9,8 +9,10 @@ import com.lagradost.cloudstream3.utils.M3u8Helper
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import java.net.URLDecoder
 import java.net.URLEncoder
 
 // DrakorID To (drakorid.to) — drama Korea, China, Jepang, Thailand, dan film Asia.
@@ -36,12 +38,18 @@ class DrakorIDTo : MainAPI() {
         return DrakorIDToAuth.sessionUserAgent(ctx) ?: defaultUserAgent
     }
 
-    private fun requestHeaders(referer: String = "$mainUrl/"): Map<String, String> = mapOf(
-        "User-Agent" to activeUserAgent(),
-        "Accept" to "*/*",
-        "Accept-Language" to "id-ID,id;q=0.9,en;q=0.8",
-        "Referer" to referer
-    )
+    private fun requestHeaders(referer: String = "$mainUrl/", withCookie: Boolean = true): Map<String, String> {
+        val base = mutableMapOf(
+            "User-Agent" to activeUserAgent(),
+            "Accept" to "*/*",
+            "Accept-Language" to "id-ID,id;q=0.9,en;q=0.8",
+            "Referer" to referer
+        )
+        if (withCookie) {
+            DrakorIDToAuth.sessionCookie(CommonActivity.activity)?.let { base["Cookie"] = it }
+        }
+        return base
+    }
 
     private fun sessionCookies(): Map<String, String> =
         DrakorIDToAuth.sessionCookieMap(CommonActivity.activity)
@@ -54,32 +62,34 @@ class DrakorIDTo : MainAPI() {
             lower.contains("attention required")
     }
 
-    private suspend fun fetchDoc(url: String, referer: String = "$mainUrl/"): Document {
-        val hdrs = requestHeaders(referer)
-        val cookies = sessionCookies()
+    private suspend fun fetchText(url: String, referer: String = "$mainUrl/"): Pair<Int, String> {
+        val hdrs = requestHeaders(referer, withCookie = true)
         var lastError: Exception? = null
         repeat(2) {
             try {
-                val res = app.get(url, headers = hdrs, cookies = cookies, timeout = 20L)
+                val res = app.get(url, headers = hdrs, timeout = 20L)
                 if (!isChallengeHtml(res.text)) {
                     DrakorIDToAuth.mergeSessionCookies(CommonActivity.activity, res.cookies)
-                    return res.document
+                    return res.code to res.text
                 }
             } catch (e: Exception) {
                 lastError = e
             }
         }
         val solved = runCatching {
-            app.get(url, headers = hdrs, cookies = cookies, interceptor = cfKiller, timeout = 30L)
+            app.get(url, headers = hdrs, interceptor = cfKiller, timeout = 30L)
         }.getOrNull()
         if (solved != null && !isChallengeHtml(solved.text)) {
             DrakorIDToAuth.mergeSessionCookies(CommonActivity.activity, solved.cookies)
-            return solved.document
+            return solved.code to solved.text
         }
         throw ErrorLoadingException(
             "$name tidak menjawab stabil" + (lastError?.message?.let { ": $it" } ?: "")
         )
     }
+
+    private suspend fun fetchDoc(url: String, referer: String = "$mainUrl/"): Document =
+        Jsoup.parse(fetchText(url, referer).second, url)
 
     override val mainPage = mainPageOf(
         "list/" to "Update Terbaru",
@@ -241,8 +251,24 @@ class DrakorIDTo : MainAPI() {
         else -> Qualities.Unknown.value
     }
 
+    private fun qualityValueOf(num: Int): Int = when {
+        num >= 2160 -> Qualities.P2160.value
+        num >= 1440 -> Qualities.P1440.value
+        num >= 1080 -> Qualities.P1080.value
+        num >= 720 -> Qualities.P720.value
+        num >= 480 -> Qualities.P480.value
+        num >= 360 -> Qualities.P360.value
+        else -> Qualities.Unknown.value
+    }
+
     private fun decodeBase64Safe(raw: String): String? {
-        val clean = raw.replace(" ", "+").replace("&amp;", "&").trim()
+        val unesc = raw.replace("&amp;", "&").trim()
+        val maybeDecoded = if (unesc.contains("%")) {
+            runCatching { URLDecoder.decode(unesc, "UTF-8") }.getOrDefault(unesc)
+        } else {
+            unesc
+        }
+        val clean = maybeDecoded.replace(" ", "+").trim()
         return runCatching {
             String(Base64.decode(clean, Base64.DEFAULT), Charsets.UTF_8).trim()
         }.getOrNull() ?: runCatching {
@@ -266,42 +292,77 @@ class DrakorIDTo : MainAPI() {
             ep = "1"
         }
         val referer = "$mainUrl/nonton/$slug/"
-        val linkHeaders = requestHeaders("$mainUrl/") + ("Origin" to mainUrl)
+        val linkHeaders = requestHeaders("$mainUrl/", withCookie = false) + ("Origin" to mainUrl)
 
         var foundAny = false
-        var sawLoginGate = false
+        var lastAlert = ""
+        var lastDiag = ""
         val seenUrls = mutableSetOf<String>()
-        val counting: (ExtractorLink) -> Unit = { link ->
+        val collected = mutableListOf<ExtractorLink>()
+        val addLink: (ExtractorLink) -> Unit = { link ->
             if (seenUrls.add(link.url)) {
                 foundAny = true
-                callback(link)
+                collected.add(link)
             }
         }
+        val hasCookie = sessionCookies().isNotEmpty()
 
         // Coba mode kualitas tertinggi dulu sesuai hak akun pengguna:
         // watch-max (HD/FHD), watch-fast (MP4 BunnyCDN), watch-lite (HLS).
         for (mode in listOf("max", "fast", "lite")) {
             val watchUrl = "$mainUrl/watch-$mode/$slug/$ep"
-            val doc = runCatching { fetchDoc(watchUrl, referer) }.getOrNull() ?: continue
-            val html = doc.outerHtml()
-            if (html.contains("belum login", true) || html.contains("hanya bisa streaming 1x", true)) {
-                sawLoginGate = true
+            val (code, html) = runCatching { fetchText(watchUrl, referer) }.getOrNull() ?: continue
+            val doc = Jsoup.parse(html, watchUrl)
+            val modeLabel = mode.uppercase()
+
+            val alertText = doc.selectFirst(".alert-danger, .alert-warning")?.text()?.trim().orEmpty()
+            if (alertText.isNotBlank()) lastAlert = alertText
+
+            // 1) Parsing per tab-pane (#s1080p, #s720p, #s480p, #s360p) agar
+            //    kualitas akurat meski URL memakai /files/ tanpa angka resolusi.
+            val panes = doc.select("div.tab-pane[id^='s']")
+            for (pane in panes) {
+                val qNum = Regex("""^s(\d+)p$""", RegexOption.IGNORE_CASE)
+                    .find(pane.id())?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: Regex("""Kualitas\s+(\d+)p""", RegexOption.IGNORE_CASE)
+                        .find(pane.text())?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: 0
+                val paneHtml = pane.outerHtml()
+                val vParams = Regex("""player/bunny[^"'<>]*?(?:\?|&amp;|&)v=([A-Za-z0-9+/=_\-%]+)""")
+                    .findAll(paneHtml).map { it.groupValues[1] }.distinct().toList()
+                for (rawV in vParams) {
+                    val decoded = decodeBase64Safe(rawV) ?: continue
+                    if (!decoded.startsWith("http")) continue
+                    val q = if (qNum > 0) qualityValueOf(qNum) else qualityFromUrl(decoded)
+                    val qTag = if (q != Qualities.Unknown.value) " ${q}p" else ""
+                    if (decoded.contains(".m3u8", true)) {
+                        emitM3u8Safely("$name $modeLabel$qTag", decoded, "$mainUrl/", linkHeaders, q, addLink)
+                    } else {
+                        addLink(
+                            newExtractorLink("$name $modeLabel", "$name $modeLabel$qTag", decoded, type = ExtractorLinkType.VIDEO) {
+                                this.quality = q
+                                this.referer = "$mainUrl/"
+                                this.headers = linkHeaders
+                            }
+                        )
+                    }
+                }
             }
 
-            // 1) Ekstrak parameter base64 v= pada iframe player/bunny*.php
-            val modeLabel = mode.uppercase()
-            val vParams = Regex("""player/bunny[^"'<>]*?(?:\?|&amp;|&)v=([A-Za-z0-9+/=_\-%]+)""")
+            // 2) Parsing langsung seluruh raw HTML untuk player/bunny*.php?v=
+            //    (jaga-jaga bila struktur tab-pane berubah).
+            val allV = Regex("""player/bunny[^"'<>]*?(?:\?|&amp;|&)v=([A-Za-z0-9+/=_\-%]+)""")
                 .findAll(html).map { it.groupValues[1] }.distinct().toList()
-            for (rawV in vParams) {
+            for (rawV in allV) {
                 val decoded = decodeBase64Safe(rawV) ?: continue
-                if (!decoded.startsWith("http")) continue
+                if (!decoded.startsWith("http") || decoded in seenUrls) continue
+                val q = qualityFromUrl(decoded)
+                val qTag = if (q != Qualities.Unknown.value) " ${q}p" else ""
                 if (decoded.contains(".m3u8", true)) {
-                    emitM3u8Safely("$name $modeLabel", decoded, "$mainUrl/", linkHeaders, counting)
+                    emitM3u8Safely("$name $modeLabel$qTag", decoded, "$mainUrl/", linkHeaders, q, addLink)
                 } else {
-                    val q = qualityFromUrl(decoded)
-                    val qTag = if (q != Qualities.Unknown.value) "${q}p" else modeLabel
-                    counting(
-                        newExtractorLink("$name $modeLabel", "$name $modeLabel $qTag", decoded, type = ExtractorLinkType.VIDEO) {
+                    addLink(
+                        newExtractorLink("$name $modeLabel", "$name $modeLabel$qTag", decoded, type = ExtractorLinkType.VIDEO) {
                             this.quality = q
                             this.referer = "$mainUrl/"
                             this.headers = linkHeaders
@@ -310,23 +371,25 @@ class DrakorIDTo : MainAPI() {
                 }
             }
 
-            // 2) Cadangan: buka iframe player langsung bila memakai host/format lain.
+            // 3) Cadangan: iframe / video / direct media URLs di halaman watch-*.
             doc.select("iframe[src], video source[src]").forEach { el ->
                 val src = el.attr("src").trim()
                 if (src.isBlank() || src.contains("youtube.com") || src.contains("youtu.be")) return@forEach
                 val full = fixUrlNull(src) ?: return@forEach
                 runCatching {
                     when {
-                        full.contains("/player/bunny") -> {
-                            val pHtml = app.get(full, headers = requestHeaders(watchUrl), cookies = sessionCookies(), timeout = 20L).text
+                        full.contains("/player/") -> {
+                            val pHtml = app.get(full, headers = requestHeaders(watchUrl, withCookie = true), timeout = 20L).text
                             Regex("""https?://[^"'\\\s<>]+?(?:\.m3u8|\.mp4)(?:\?[^"'\\\s<>]*)?""", RegexOption.IGNORE_CASE)
-                                .findAll(pHtml.replace("\\/", "/")).map { it.value }.distinct().take(4).forEach { mediaUrl ->
+                                .findAll(pHtml.replace("\\/", "/")).map { it.value }.distinct().take(6).forEach { mediaUrl ->
+                                    val q = qualityFromUrl(mediaUrl)
+                                    val qTag = if (q != Qualities.Unknown.value) " ${q}p" else ""
                                     if (mediaUrl.contains(".m3u8", true)) {
-                                        emitM3u8Safely("$name $modeLabel", mediaUrl, "$mainUrl/", linkHeaders, counting)
+                                        emitM3u8Safely("$name $modeLabel$qTag", mediaUrl, "$mainUrl/", linkHeaders, q, addLink)
                                     } else {
-                                        counting(
-                                            newExtractorLink("$name $modeLabel", "$name $modeLabel", mediaUrl, type = ExtractorLinkType.VIDEO) {
-                                                this.quality = qualityFromUrl(mediaUrl)
+                                        addLink(
+                                            newExtractorLink("$name $modeLabel", "$name $modeLabel$qTag", mediaUrl, type = ExtractorLinkType.VIDEO) {
+                                                this.quality = q
                                                 this.referer = "$mainUrl/"
                                                 this.headers = linkHeaders
                                             }
@@ -334,31 +397,32 @@ class DrakorIDTo : MainAPI() {
                                     }
                                 }
                         }
-                        full.contains(".m3u8", true) -> emitM3u8Safely("$name $modeLabel", full, "$mainUrl/", linkHeaders, counting)
-                        full.contains(".mp4", true) -> counting(
+                        full.contains(".m3u8", true) -> emitM3u8Safely("$name $modeLabel", full, "$mainUrl/", linkHeaders, qualityFromUrl(full), addLink)
+                        full.contains(".mp4", true) -> addLink(
                             newExtractorLink("$name $modeLabel", "$name $modeLabel", full, type = ExtractorLinkType.VIDEO) {
                                 this.quality = qualityFromUrl(full)
                                 this.referer = "$mainUrl/"
                                 this.headers = linkHeaders
                             }
                         )
-                        else -> loadExtractor(full, watchUrl, subtitleCallback, counting)
+                        else -> loadExtractor(full, watchUrl, subtitleCallback, addLink)
                     }
                 }
             }
+
+            lastDiag = "mode=$mode http=$code len=${html.length} cookie=$hasCookie v=${allV.size} ifr=${doc.select("iframe").size}"
         }
 
         if (!foundAny) {
-            if (sawLoginGate) {
-                throw ErrorLoadingException(
-                    "Sesi login drakorid.to belum ada / habis (guest dibatasi 1x/hari). " +
-                        "Silakan login lewat Pengaturan Plugin (⚙) DrakorID To."
-                )
+            val detail = buildString {
+                if (lastAlert.isNotBlank()) append(lastAlert)
+                else append("Tautan putar DrakorID To belum ditemukan.")
+                if (lastDiag.isNotBlank()) append(" [$lastDiag]")
             }
-            throw ErrorLoadingException(
-                "Tautan putar DrakorID To gagal diambil. Pastikan sudah login lewat Pengaturan Plugin (⚙)."
-            )
+            throw ErrorLoadingException(detail)
         }
+        // Urutkan resolusi tertinggi lebih dulu (1080p -> 720p -> 480p -> 360p).
+        collected.sortedByDescending { it.quality }.forEach(callback)
         return true
     }
 
@@ -367,23 +431,18 @@ class DrakorIDTo : MainAPI() {
         url: String,
         referer: String,
         reqHeaders: Map<String, String>,
+        fallbackQuality: Int,
         callback: (ExtractorLink) -> Unit
     ) {
         val text = runCatching {
             app.get(url, headers = reqHeaders, timeout = 15L).text
         }.getOrNull().orEmpty()
-        if (text.contains("#EXT-X-MEDIA:TYPE=AUDIO", ignoreCase = true)) {
+        if (text.contains("#EXT-X-MEDIA:TYPE=AUDIO", ignoreCase = true) ||
+            !text.contains("#EXT-X-STREAM-INF", ignoreCase = true)
+        ) {
             val maxRes = Regex("""RESOLUTION=\d+x(\d+)""").findAll(text)
                 .mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull() ?: 0
-            val quality = when {
-                maxRes >= 2160 -> Qualities.P2160.value
-                maxRes >= 1440 -> Qualities.P1440.value
-                maxRes >= 1080 -> Qualities.P1080.value
-                maxRes >= 720 -> Qualities.P720.value
-                maxRes >= 480 -> Qualities.P480.value
-                maxRes >= 360 -> Qualities.P360.value
-                else -> qualityFromUrl(url)
-            }
+            val quality = if (maxRes > 0) qualityValueOf(maxRes) else fallbackQuality
             callback(
                 newExtractorLink(sourceName, sourceName, url, type = ExtractorLinkType.M3U8) {
                     this.quality = quality
@@ -399,11 +458,9 @@ class DrakorIDTo : MainAPI() {
             if (links.isNotEmpty()) {
                 links.forEach(callback)
             } else {
-                val q = qualityFromUrl(url)
-                val qTag = if (q != Qualities.Unknown.value) " ${q}p" else ""
                 callback(
-                    newExtractorLink(sourceName, "$sourceName$qTag", url, type = ExtractorLinkType.M3U8) {
-                        this.quality = q
+                    newExtractorLink(sourceName, sourceName, url, type = ExtractorLinkType.M3U8) {
+                        this.quality = fallbackQuality
                         this.referer = referer
                         this.headers = reqHeaders
                     }

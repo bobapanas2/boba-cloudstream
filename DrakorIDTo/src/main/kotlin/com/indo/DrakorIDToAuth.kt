@@ -73,15 +73,25 @@ object DrakorIDToAuth {
     private fun cookieString(map: Map<String, String>): String =
         map.entries.joinToString("; ") { "${it.key}=${it.value}" }
 
-    /** Gabungkan cookie rotasi dari respons situs tanpa menghapus cookie sesi lain. */
+    /** Gabungkan cookie rotasi dari respons situs tanpa menimpa cookie auth dengan nilai kosong. */
     fun mergeSessionCookies(context: Context?, fresh: Map<String, String>) {
         if (context == null || fresh.isEmpty()) return
         val current = parseCookies(sessionCookie(context))
         if (current.isEmpty()) return
-        current.putAll(fresh)
-        try {
-            prefs(context).edit().putString(KEY_SESSION, cookieString(current)).apply()
-        } catch (_: Exception) {
+        var changed = false
+        for ((k, v) in fresh) {
+            if (k.isBlank() || v.isBlank()) continue
+            if (k.startsWith("streaming-", ignoreCase = true)) continue
+            if (current[k] != v) {
+                current[k] = v
+                changed = true
+            }
+        }
+        if (changed) {
+            try {
+                prefs(context).edit().putString(KEY_SESSION, cookieString(current)).apply()
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -108,7 +118,9 @@ object DrakorIDToAuth {
     }
 
     private fun statusText(context: Context): String {
-        if (sessionCookie(context) == null) return "Status: belum login (guest dibatasi 1x/hari, 360p)."
+        val raw = sessionCookie(context) ?: return "Status: belum login (guest dibatasi 1x/hari, 360p)."
+        val count = parseCookies(raw).size
+        val hasPhpSess = parseCookies(raw).containsKey("PHPSESSID")
         val at = savedAt(context)
         val whenText = if (at > 0L) {
             " sejak " + SimpleDateFormat("d MMM yyyy HH:mm", Locale("id", "ID"))
@@ -116,7 +128,8 @@ object DrakorIDToAuth {
         } else {
             ""
         }
-        return "Status: sudah login$whenText."
+        val extra = if (hasPhpSess) " ($count cookie, PHPSESSID OK)" else " ($count cookie)"
+        return "Status: sudah login$whenText$extra."
     }
 
     fun showSettings(context: Context) {
@@ -201,14 +214,25 @@ object DrakorIDToAuth {
                 ).show()
                 return@setOnClickListener
             }
-            // Pastikan halaman sudah menunjukkan status login (tidak menampilkan form login).
+            // Pastikan halaman sudah keluar dari form login dan bukan guest card.
             webView.evaluateJavascript(
-                "(function(){return !document.querySelector('input[name=\"password\"]');})()"
+                "(function(){var p=document.querySelector('input[name=\"password\"]');" +
+                    "var g=document.querySelector('.sidebar-guest-card,.desktop-login-btn');" +
+                    "return JSON.stringify({hasPw:!!p,hasGuest:!!g});})()"
             ) { result ->
-                if (result != "true") {
+                val raw = result.orEmpty()
+                if (raw.contains("\"hasPw\":true")) {
                     Toast.makeText(
                         context,
                         "Form login masih terbuka. Selesaikan login dulu lalu simpan sesi.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@evaluateJavascript
+                }
+                if (raw.contains("\"hasGuest\":true")) {
+                    Toast.makeText(
+                        context,
+                        "Situs masih menampilkan status guest (belum masuk). Pastikan login berhasil dulu.",
                         Toast.LENGTH_LONG
                     ).show()
                     return@evaluateJavascript
