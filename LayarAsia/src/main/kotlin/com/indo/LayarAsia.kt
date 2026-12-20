@@ -723,7 +723,7 @@ class LayarAsia : MainAPI() {
         val html = runCatching { fetchText(embedUrl, mapOf("Referer" to refererUrl)) }.getOrNull() ?: return
         val combined = buildString {
             append(html)
-            Regex("""eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\.split\('\|'\),0,\{\}\)\)""")
+            Regex("""eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\.split\('\|'\)(?:,0,\{\})?\)\)""")
                 .findAll(html).forEach { m ->
                     unpackPacker(m.value)?.let { append('\n').append(it) }
                 }
@@ -1036,7 +1036,11 @@ class LayarAsia : MainAPI() {
                     ) {
                         this.quality = q
                         this.referer = "https://abyssplayer.com/"
-                        this.headers = mapOf("Referer" to "https://abyssplayer.com/")
+                        this.headers = mapOf(
+                            "Referer" to "https://abyssplayer.com/",
+                            "Accept" to "*/*",
+                            "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
+                        )
                     }
                 )
             }

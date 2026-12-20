@@ -479,7 +479,7 @@ class KlikXXiApp : MainAPI() {
         }.getOrNull() ?: return
         val combined = buildString {
             append(html)
-            Regex("""eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\.split\('\|'\),0,\{\}\)\)""")
+            Regex("""eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\.split\('\|'\)(?:,0,\{\})?\)\)""")
                 .findAll(html).forEach { m ->
                     unpackPacker(m.value)?.let { append('\n').append(it) }
                 }
