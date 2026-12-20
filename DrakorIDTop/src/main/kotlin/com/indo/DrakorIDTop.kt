@@ -22,7 +22,7 @@ import java.net.URLEncoder
 // Server pemutar tersedia lewat tab ?player=1/2/3 (byseqekaho, vidmoly, my3cloud/DoodStream).
 class DrakorIDTop : MainAPI() {
     override var mainUrl = "https://indo.drakor-id.top"
-    override var name = "Drakor ID"
+    override var name = "DrakorID Top"
     override val hasMainPage = true
     override var lang = "id"
     override val hasDownloadSupport = true

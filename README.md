@@ -41,18 +41,24 @@
 |---|---|---|
 | <img src=".github/assets/icons/ArrowTV.png" width="20" height="20"> ArrowTV | [arrowtv.net](https://arrowtv.net) | ✅ Stable |
 | <img src=".github/assets/icons/BlurayUFR.png" width="20" height="20"> BlurayUFR | [blurayufr.site](https://blurayufr.site) | ✅ Stable |
+| <img src=".github/assets/icons/DrakorID.png" width="20" height="20"> DrakorID | [drakorid.cam](https://drakorid.cam) | ✅ Stable |
+| <img src=".github/assets/icons/DrakorIDTop.png" width="20" height="20"> DrakorID Top | [indo.drakor-id.top](https://indo.drakor-id.top) | ✅ Stable |
 | <img src=".github/assets/icons/DrakorKita.png" width="20" height="20"> DrakorKita | [drakor.kita.mobi](https://drakor.kita.mobi) | ✅ Stable |
+| <img src=".github/assets/icons/Dutamovie21.png" width="20" height="20"> Dutamovie21 | [arringtonaccuracy.com](https://arringtonaccuracy.com) | ✅ Stable |
+| <img src=".github/assets/icons/Filmapik.webp" width="20" height="20"> Filmapik | [filmapik.college](https://filmapik.college) | ✅ Stable |
 | <img src=".github/assets/icons/GfyMultimedx.png" width="20" height="20"> GfyMultimedx | [gfymultimedx.online](https://gfymultimedx.online) | ⚠️ Login lewat pengaturan plugin (⚙), halaman situs |
-| <img src=".github/assets/icons/Idlix.png" width="20" height="20"> Idlix | [z4.idlixku.com](https://z4.idlixku.com) | ⚠️ Development |
-| <img src=".github/assets/icons/JuraganFilm.png" width="20" height="20"> Juragan Film | [tv55.juragan.film](https://tv55.juragan.film) | ⚠️ Development |
-| <img src=".github/assets/icons/kawanfilm.png" width="20" height="20"> KawanFilm | [web.kawanfilm21.co](https://web.kawanfilm21.co) | ⚠️ Development |
+| <img src=".github/assets/icons/Idlix.png" width="20" height="20"> Idlix | [z4.idlixku.com](https://z4.idlixku.com) | ✅ Stable |
+| <img src=".github/assets/icons/JuraganFilm.png" width="20" height="20"> Juragan Film | [tv55.juragan.film](https://tv55.juragan.film) | ✅ Stable |
+| <img src=".github/assets/icons/kawanfilm.png" width="20" height="20"> KawanFilm | [web.kawanfilm21.co](https://web.kawanfilm21.co) | ✅ Stable |
 | <img src=".github/assets/icons/LayarAsia.png" width="20" height="20"> LayarAsia | [server-2.layar.asia](https://server-2.layar.asia) | ✅ Stable (bila beranda gelap, centang verifikasi sekali di pengaturan plugin ⚙) |
-| <img src=".github/assets/icons/LK21.png" width="20" height="20"> LK21 | [tv1.nontondrama.vip](https://tv1.nontondrama.vip) / [tv13.lk21official.cc](https://tv13.lk21official.cc) | ⚠️ Development |
+| <img src=".github/assets/icons/LK21.png" width="20" height="20"> LK21 | [tv1.nontondrama.vip](https://tv1.nontondrama.vip) / [tv13.lk21official.cc](https://tv13.lk21official.cc) | ✅ Stable |
 | <img src=".github/assets/icons/MovieBox.png" width="20" height="20"> MovieBox | [themoviebox.org](https://themoviebox.org) | ✅ Stable |
 | <img src=".github/assets/icons/Ngefilm.png" width="20" height="20"> Ngefilm | [new39.ngefilm.site](https://new39.ngefilm.site) | ✅ Stable |
 | <img src=".github/assets/icons/Oppadrama.png" width="20" height="20"> Oppadrama | [oppadrama.io](https://oppadrama.io) | ✅ Stable |
 | <img src=".github/assets/icons/PusatFilm.png" width="20" height="20"> PusatFilm | [new3.pusatfilm21info.com](https://new3.pusatfilm21info.com) | ✅ Stable |
-| <img src=".github/assets/icons/Rebahin.png" width="20" height="20"> Rebahin | [rebahin21.cloud](https://rebahin21.cloud) | ⚠️ Development (ditulis ulang ke Rebahin21; katalog apa adanya) |
+| <img src=".github/assets/icons/Rebahin.png" width="20" height="20"> Rebahin | [rebahin21.cloud](https://rebahin21.cloud) | ✅ Stable (katalog apa adanya) |
+| <img src=".github/assets/icons/SarangFilm21.png" width="20" height="20"> SarangFilm21 | [sarangfilm.global](https://sarangfilm.global) | ✅ Stable (katalog apa adanya) |
+| <img src=".github/assets/icons/Savefilm21.png" width="20" height="20"> Savefilm21 | [new13.savefilm21info.com](https://new13.savefilm21info.com) | ✅ Stable |
 
 ## Terima Kasih
 
