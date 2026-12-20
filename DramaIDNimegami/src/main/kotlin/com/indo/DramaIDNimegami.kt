@@ -11,7 +11,7 @@ import java.net.URLEncoder
 
 // DramaID Nimegami (dramaid.nimegami.id, Next.js dengan REST API resmi).
 // Katalog: GET /api/v1/dramas?page=N&limit=24&...
-// Cari   : GET /api/v1/dramas?search=<q>&limit=24
+// Cari   : GET /api/v1/dramas?q=<q>&limit=24
 // Detail : GET /api/v1/dramas/<slug>
 // Stream : GET /api/v1/episodes/<epId> -> files[].url (/api/v1/files/<id>/stream -> 307 MP4 206)
 class DramaIDNimegami : MainAPI() {
@@ -92,7 +92,7 @@ class DramaIDNimegami : MainAPI() {
     override suspend fun search(query: String): List<SearchResponse> {
         val q = URLEncoder.encode(query.trim(), "UTF-8")
         val res = app.get(
-            "$mainUrl/api/v1/dramas?search=$q&limit=24",
+            "$mainUrl/api/v1/dramas?q=$q&limit=24",
             headers = headers,
             timeout = 20L
         )

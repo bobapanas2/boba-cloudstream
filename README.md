@@ -40,18 +40,23 @@
 | Plugin | Situs | Status |
 |---|---|---|
 | <img src=".github/assets/icons/ArrowTV.png" width="20" height="20"> ArrowTV | [arrowtv.net](https://arrowtv.net) | ✅ Stable |
+| <img src=".github/assets/icons/AsianCTV.png" width="20" height="20"> AsianCTV | [asianctv.in](https://asianctv.in) | ✅ Stable |
 | <img src=".github/assets/icons/AyoNonton.png" width="20" height="20"> AyoNonton | [ayononton.digital](https://ayononton.digital) | ✅ Stable |
 | <img src=".github/assets/icons/BioskopKeren.png" width="20" height="20"> BioskopKeren | [bioskopkeren.top](https://bioskopkeren.top) | ✅ Stable |
 | <img src=".github/assets/icons/BlurayUFR.png" width="20" height="20"> BlurayUFR | [blurayufr.site](https://blurayufr.site) | ✅ Stable |
+| <img src=".github/assets/icons/DoramaIndo.svg" width="20" height="20"> DoramaIndo | [doramaindo.ai](https://doramaindo.ai) | ✅ Stable |
 | <img src=".github/assets/icons/DrakorIDTo.png" width="20" height="20"> DrakorID | [drakorid.to](https://drakorid.to) | ⚠️ Login lewat pengaturan plugin (⚙), halaman situs |
 | <img src=".github/assets/icons/DrakorID.png" width="20" height="20"> Drakor ID cam | [drakorid.cam](https://drakorid.cam) | ✅ Stable |
 | <img src=".github/assets/icons/DrakorIDTop.png" width="20" height="20"> DrakorID Top | [indo.drakor-id.top](https://indo.drakor-id.top) | ✅ Stable |
 | <img src=".github/assets/icons/DrakorKita.png" width="20" height="20"> DrakorKita | [drakor.kita.mobi](https://drakor.kita.mobi) | ✅ Stable |
+| <img src=".github/assets/icons/Dramacool9.webp" width="20" height="20"> Dramacool9 | [dramacool9.com.ro](https://dramacool9.com.ro) | ✅ Stable |
+| <img src=".github/assets/icons/DramaEncode.jpg" width="20" height="20"> DramaEncode | [dramaencode.autos](https://dramaencode.autos) | ✅ Stable |
 | <img src=".github/assets/icons/DramaIDNimegami.svg" width="20" height="20"> DramaID Nimegami | [dramaid.nimegami.id](https://dramaid.nimegami.id) | ✅ Stable |
 | <img src=".github/assets/icons/Dubbindo.png" width="20" height="20"> Dubbindo | [www.dubbindo.site](https://www.dubbindo.site) | ✅ Stable |
 | <img src=".github/assets/icons/Dutamovie21.png" width="20" height="20"> Dutamovie21 | [arringtonaccuracy.com](https://arringtonaccuracy.com) | ✅ Stable |
 | <img src=".github/assets/icons/Filem21.png" width="20" height="20"> Filem21 | [tv14.filem21.net](https://tv14.filem21.net) | ✅ Stable |
 | <img src=".github/assets/icons/Filmapik.webp" width="20" height="20"> Filmapik | [filmapik.college](https://filmapik.college) | ✅ Stable |
+| <img src=".github/assets/icons/Ganteng21.png" width="20" height="20"> Ganteng21 | [ganteng21.org](https://ganteng21.org) | ✅ Stable |
 | <img src=".github/assets/icons/GfyMultimedx.png" width="20" height="20"> GfyMultimedx | [gfymultimedx.online](https://gfymultimedx.online) | ⚠️ Login lewat pengaturan plugin (⚙), halaman situs |
 | <img src=".github/assets/icons/GudangFilm.jpg" width="20" height="20"> GudangFilm | [gudangfilm.surf](https://gudangfilm.surf) | ✅ Stable |
 | <img src=".github/assets/icons/Idlix.png" width="20" height="20"> Idlix | [z4.idlixku.com](https://z4.idlixku.com) | ✅ Stable |
