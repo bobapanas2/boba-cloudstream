@@ -98,14 +98,21 @@ object TmdbHelper {
                 response.tags = meta.genres
             }
             if (response.duration == null) response.duration = meta.duration
-            if (meta.replaceArtwork && meta.actors.isNotEmpty()) {
-                response.actors = meta.actors
-            } else if (response.actors.isNullOrEmpty() && meta.actors.isNotEmpty()) {
-                response.actors = meta.actors
+            if (meta.actors.isNotEmpty()) {
+                val existingHasPhotos = response.actors.orEmpty().any { !it.actor.image.isNullOrBlank() }
+                val tmdbHasPhotos = meta.actors.any { !it.actor.image.isNullOrBlank() }
+                if (meta.replaceArtwork || response.actors.isNullOrEmpty() || (!existingHasPhotos && tmdbHasPhotos)) {
+                    response.actors = meta.actors
+                } else if (!meta.director.isNullOrBlank() &&
+                    response.actors.orEmpty().none { it.actor.name == meta.director }
+                ) {
+                    // Sutradara tetap ditambah walau pemain dari situs.
+                    response.actors = response.actors.orEmpty() +
+                        ActorData(actor = Actor(meta.director, null), roleString = "Sutradara")
+                }
             } else if (!meta.director.isNullOrBlank() &&
                 response.actors.orEmpty().none { it.actor.name == meta.director }
             ) {
-                // Sutradara tetap ditambah walau pemain dari situs.
                 response.actors = response.actors.orEmpty() +
                     ActorData(actor = Actor(meta.director, null), roleString = "Sutradara")
             }
@@ -134,16 +141,16 @@ object TmdbHelper {
      * Satu request per season, di-cache per series.
      */
     private suspend fun enrichEpisodes(response: TvSeriesLoadResponse, tmdbId: Int) {
-        val seasons = response.episodes.mapNotNull { it.season }.distinct()
+        val seasons = response.episodes.map { it.season ?: 1 }.distinct()
         for (season in seasons) {
             val byNumber = seasonEpisodes(tmdbId, season) ?: continue
             for (ep in response.episodes) {
-                if (ep.season != season) continue
+                if ((ep.season ?: 1) != season) continue
                 val num = ep.episode ?: continue
                 val tmdbEp = byNumber[num] ?: continue
-                tmdbEp.optString("overview").ifBlank { null }?.let { ep.description = it }
-                tmdbEp.optString("name").ifBlank { null }?.let { ep.name = it }
-                tmdbEp.optString("still_path").ifBlank { null }?.let {
+                tmdbEp.str("overview")?.let { ep.description = it }
+                tmdbEp.str("name")?.let { ep.name = it }
+                tmdbEp.str("still_path")?.let {
                     if (validPath(it)) ep.posterUrl = "$IMG_W500$it"
                 }
                 tmdbEp.optInt("runtime", 0).takeIf { it > 0 }?.let { ep.runTime = it }
@@ -165,28 +172,46 @@ object TmdbHelper {
                 }
                 return map
             }
-            val idResp = app.get(
-                "$BASE_URL/tv/$tmdbId/season/$season?api_key=$API_KEY&language=id-ID"
-            )
-            if (idResp.code != 200) return null
-            val map = parse(idResp.text)
-            if (map.values.any { it.optString("overview").isBlank() }) {
-                val enResp = app.get(
-                    "$BASE_URL/tv/$tmdbId/season/$season?api_key=$API_KEY&language=en-US"
-                )
-                if (enResp.code == 200) {
+            fun isGenericEpName(epName: String?, num: Int): Boolean =
+                epName.isNullOrBlank() || Regex("""(?i)^(?:episode|ep\.?)\s*0*$num$""").matches(epName.trim())
+
+            val idResp = runCatching {
+                app.get("$BASE_URL/tv/$tmdbId/season/$season?api_key=$API_KEY&language=id-ID", timeout = 15L)
+            }.getOrNull()
+            val map = if (idResp != null && idResp.code == 200) parse(idResp.text) else mutableMapOf()
+            val needsEn = map.isEmpty() || map.entries.any { (num, ep) ->
+                ep.str("overview").isNullOrBlank() ||
+                    isGenericEpName(ep.str("name"), num) ||
+                    ep.str("still_path").isNullOrBlank() ||
+                    ep.optInt("runtime", 0) <= 0
+            }
+            if (needsEn) {
+                val enResp = runCatching {
+                    app.get("$BASE_URL/tv/$tmdbId/season/$season?api_key=$API_KEY&language=en-US", timeout = 15L)
+                }.getOrNull()
+                if (enResp != null && enResp.code == 200) {
                     for ((num, enEp) in parse(enResp.text)) {
                         val cur = map[num]
                         if (cur == null) {
                             map[num] = enEp
-                        } else if (cur.optString("overview").isBlank() &&
-                            enEp.optString("overview").isNotBlank()
-                        ) {
-                            cur.put("overview", enEp.optString("overview"))
+                        } else {
+                            if (cur.str("overview").isNullOrBlank()) {
+                                enEp.str("overview")?.let { cur.put("overview", it) }
+                            }
+                            if (isGenericEpName(cur.str("name"), num)) {
+                                enEp.str("name")?.let { cur.put("name", it) }
+                            }
+                            if (cur.str("still_path").isNullOrBlank()) {
+                                enEp.str("still_path")?.let { cur.put("still_path", it) }
+                            }
+                            if (cur.optInt("runtime", 0) <= 0) {
+                                enEp.optInt("runtime", 0).takeIf { it > 0 }?.let { cur.put("runtime", it) }
+                            }
                         }
                     }
                 }
             }
+            if (map.isEmpty()) return null
             if (seasonCache.size > 200) seasonCache.clear()
             seasonCache[key] = map
             map
@@ -201,9 +226,12 @@ object TmdbHelper {
     private fun originHint(hints: List<String>): String? {
         val text = hints.joinToString(" ").lowercase()
         val map = listOf(
-            "south korea" to "KR", "korea selatan" to "KR", "coupang" to "KR",
-            "kuwait" to "KW", "japan" to "JP", "jepang" to "JP",
-            "china" to "CN", "tiongkok" to "CN", "thailand" to "TH",
+            "south korea" to "KR", "korea selatan" to "KR", "drama serial korea" to "KR",
+            "serial korea" to "KR", "drama korea" to "KR", "drakor" to "KR",
+            "k-drama" to "KR", "kdrama" to "KR", "coupang" to "KR",
+            "kuwait" to "KW", "japan" to "JP", "jepang" to "JP", "j-drama" to "JP",
+            "china" to "CN", "tiongkok" to "CN", "chinese" to "CN", "mandarin" to "CN", "c-drama" to "CN",
+            "thailand" to "TH", "thai" to "TH",
             "indonesia" to "ID", "united states" to "US", "amerika" to "US",
             "united kingdom" to "GB", "philippines" to "PH", "filipina" to "PH",
             "india" to "IN", "taiwan" to "TW", "hong kong" to "HK",
@@ -223,6 +251,8 @@ object TmdbHelper {
             Regex("""(?i)\bseason\s*(\d{1,2})\b""").find(title)
                 ?.groupValues?.getOrNull(1)?.toIntOrNull()
                 ?: Regex("""(?i)\bs(\d{1,2})\s*e\d{1,3}\b""").find(title)
+                    ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: Regex("""(?i)\bs0*(\d{1,2})\b""").find(title)
                     ?.groupValues?.getOrNull(1)?.toIntOrNull()
         val cleanTitle = cleanTitle(title)
         // Judul yang ternormalisasi kosong (hanya tanda baca/simbol)
@@ -266,14 +296,16 @@ object TmdbHelper {
             candidate = seasonCandidate(title, wanted, season, year, originHint)
             seasonMatched = candidate != null
         }
-        // Cari di id-ID dulu (sinopsis Indonesia), lalu en-US.
-        for (language in if (candidate == null) listOf("id-ID", "en-US") else emptyList()) {
+        // Cari di en-US dulu (di id-ID, judul Asia sering dikembalikan
+        // dalam aksara Hangul/Hanzi/Thai sehingga gagal dicocokkan ketat),
+        // lalu id-ID sebagai cadangan judul Indonesia.
+        for (language in if (candidate == null) listOf("en-US", "id-ID") else emptyList()) {
             val yearParam = if (year != null) {
                 if (isMovie) "&year=$year" else "&first_air_date_year=$year"
             } else ""
             val searchUrl = "$BASE_URL/search/$type?api_key=$API_KEY" +
                 "&query=${URLEncoder.encode(title, "UTF-8")}$yearParam&language=$language"
-            val searchResp = app.get(searchUrl)
+            val searchResp = app.get(searchUrl, timeout = 15L)
             if (searchResp.code != 200) throw IllegalStateException("TMDB HTTP ${searchResp.code}")
             val results = JSONObject(searchResp.text).optJSONArray("results")
             candidate = pickStrict(results, wanted, year, isMovie, originHint)
@@ -283,7 +315,7 @@ object TmdbHelper {
             if (year != null) {
                 val noYearUrl = "$BASE_URL/search/$type?api_key=$API_KEY" +
                     "&query=${URLEncoder.encode(title, "UTF-8")}&language=$language"
-                val noYearResp = app.get(noYearUrl)
+                val noYearResp = app.get(noYearUrl, timeout = 15L)
                 if (noYearResp.code != 200) throw IllegalStateException("TMDB HTTP ${noYearResp.code}")
                 val noYearResults = JSONObject(noYearResp.text).optJSONArray("results")
                 candidate = pickStrict(noYearResults, wanted, year, isMovie, originHint)
@@ -294,56 +326,101 @@ object TmdbHelper {
         val tmdbId = first.optInt("id", 0)
         if (tmdbId == 0) return null
 
-        // Detail + credits + videos dalam satu panggilan.
+        // Detail + credits + videos dalam satu panggilan (id-ID dulu untuk
+        // sinopsis Indonesia). Jika overview kosong, nama pemain non-Latin,
+        // atau video kosong, ambil satu panggilan detail en-US sekaligus.
         val detailUrl = "$BASE_URL/$type/$tmdbId?api_key=$API_KEY&language=id-ID" +
             "&append_to_response=credits,videos&include_video_language=id,en,null"
-        val detailResp = app.get(detailUrl)
+        val detailResp = app.get(detailUrl, timeout = 15L)
         if (detailResp.code != 200) throw IllegalStateException("TMDB HTTP ${detailResp.code}")
         val detail = JSONObject(detailResp.text)
 
-        var plot = detail.optString("overview").ifBlank { null }
-            ?: first.optString("overview").ifBlank { null }
-        if (plot.isNullOrBlank()) {
-            val enUrl = "$BASE_URL/$type/$tmdbId?api_key=$API_KEY&language=en-US"
-            val enResp = app.get(enUrl)
-            if (enResp.code == 200) {
-                plot = JSONObject(enResp.text).optString("overview").ifBlank { null }
+        fun hasLatin(text: String?): Boolean =
+            !text.isNullOrBlank() && Regex("""[A-Za-z]""").containsMatchIn(text)
+
+        fun pickTrailer(videos: JSONArray?): String? {
+            if (videos == null || videos.length() == 0) return null
+            var best: String? = null
+            var bestRank = 99
+            for (i in 0 until videos.length()) {
+                val v = videos.optJSONObject(i) ?: continue
+                if (!v.str("site").equals("YouTube", ignoreCase = true)) continue
+                val key = v.str("key") ?: continue
+                val typeStr = v.str("type").orEmpty()
+                val official = v.optBoolean("official", false)
+                val rank = when {
+                    typeStr.equals("Trailer", true) && official -> 0
+                    typeStr.equals("Trailer", true) -> 1
+                    typeStr.equals("Teaser", true) && official -> 2
+                    typeStr.equals("Teaser", true) -> 3
+                    else -> 4
+                }
+                if (rank < bestRank) {
+                    bestRank = rank
+                    best = "https://www.youtube.com/watch?v=$key"
+                    if (bestRank == 0) break
+                }
             }
+            return best
         }
 
-        val posterPath = detail.optString("poster_path").ifBlank { null }
-            ?: first.optString("poster_path").ifBlank { null }
-        val backdropPath = detail.optString("backdrop_path").ifBlank { null }
-            ?: first.optString("backdrop_path").ifBlank { null }
+        val idPlot = detail.str("overview") ?: first.str("overview")
+        val idCast = detail.optJSONObject("credits")?.optJSONArray("cast")
+        val idCastLatin = idCast != null && (0 until minOf(idCast.length(), 5)).any {
+            hasLatin(idCast.optJSONObject(it)?.str("name"))
+        }
+        var trailerUrl = pickTrailer(detail.optJSONObject("videos")?.optJSONArray("results"))
+
+        val enDetail: JSONObject? = if (idPlot.isNullOrBlank() || !idCastLatin || trailerUrl == null) {
+            runCatching {
+                val enResp = app.get(
+                    "$BASE_URL/$type/$tmdbId?api_key=$API_KEY&language=en-US" +
+                        "&append_to_response=credits,videos&include_video_language=en,null",
+                    timeout = 15L
+                )
+                if (enResp.code == 200) JSONObject(enResp.text) else null
+            }.getOrNull()
+        } else null
+
+        val plot = idPlot ?: enDetail?.str("overview")
+
+        val posterPath = detail.str("poster_path")
+            ?: enDetail?.str("poster_path")
+            ?: first.str("poster_path")
+        val backdropPath = detail.str("backdrop_path")
+            ?: enDetail?.str("backdrop_path")
+            ?: first.str("backdrop_path")
 
         val genres = mutableListOf<String>()
-        detail.optJSONArray("genres")?.let { arr ->
+        (detail.optJSONArray("genres")?.takeIf { it.length() > 0 } ?: enDetail?.optJSONArray("genres"))?.let { arr ->
             for (i in 0 until arr.length()) {
-                arr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }
-                    ?.let { genres.add(it) }
+                arr.optJSONObject(i)?.str("name")?.let { genres.add(it) }
             }
         }
 
         val duration = if (isMovie) {
             detail.optInt("runtime", 0).takeIf { it > 0 }
+                ?: enDetail?.optInt("runtime", 0)?.takeIf { it > 0 }
         } else {
             detail.optJSONArray("episode_run_time")?.optInt(0, 0)?.takeIf { it > 0 }
+                ?: enDetail?.optJSONArray("episode_run_time")?.optInt(0, 0)?.takeIf { it > 0 }
         }
 
-        val credits = detail.optJSONObject("credits")
+        val enCredits = enDetail?.optJSONObject("credits")
+        val credits = if (idCastLatin) detail.optJSONObject("credits") else (enCredits ?: detail.optJSONObject("credits"))
         val actors = mutableListOf<ActorData>()
         credits?.optJSONArray("cast")?.let { cast ->
             for (i in 0 until minOf(cast.length(), 15)) {
                 val c = cast.optJSONObject(i) ?: continue
-                val actorName = c.optString("name").ifBlank { null } ?: continue
-                val profilePath = c.optString("profile_path").ifBlank { null }
+                val actorName = c.str("name") ?: continue
+                val profilePath = c.str("profile_path")
                 actors.add(
                     ActorData(
                         actor = Actor(
                             actorName,
                             if (validPath(profilePath)) "$IMG_W500$profilePath" else null
                         ),
-                        roleString = c.optString("character").ifBlank { null }
+                        roleString = c.str("character")
                     )
                 )
             }
@@ -352,15 +429,15 @@ object TmdbHelper {
         credits?.optJSONArray("crew")?.let { crew ->
             for (i in 0 until crew.length()) {
                 val c = crew.optJSONObject(i) ?: continue
-                if (c.optString("job") == "Director") {
-                    director = c.optString("name").ifBlank { null }
+                if (c.str("job") == "Director") {
+                    director = c.str("name")
                     if (director != null) break
                 }
             }
         }
         if (director == null) {
-            detail.optJSONArray("created_by")?.optJSONObject(0)
-                ?.optString("name")?.ifBlank { null }?.let { director = it }
+            (detail.optJSONArray("created_by")?.takeIf { it.length() > 0 } ?: enDetail?.optJSONArray("created_by"))
+                ?.optJSONObject(0)?.str("name")?.let { director = it }
         }
         director?.let { name ->
             if (actors.none { it.actor.name == name }) {
@@ -368,52 +445,20 @@ object TmdbHelper {
             }
         }
 
-        var trailerUrl: String? = null
-        detail.optJSONObject("videos")?.optJSONArray("results")?.let { videos ->
-            var fallback: String? = null
-            for (i in 0 until videos.length()) {
-                val v = videos.optJSONObject(i) ?: continue
-                if (v.optString("site") != "YouTube") continue
-                val key = v.optString("key").ifBlank { null } ?: continue
-                val url = "https://www.youtube.com/watch?v=$key"
-                if (v.optString("type") == "Trailer" && v.optBoolean("official", false)) {
-                    trailerUrl = url
-                    break
-                }
-                if (fallback == null && v.optString("type") == "Trailer") fallback = url
-                if (fallback == null) fallback = url
-            }
-            if (trailerUrl == null) trailerUrl = fallback
-        }
-
         if (trailerUrl == null) {
-            // append_to_response kadang tidak membawa videos untuk
-            // bahasa id; coba endpoint videos en-US lalu tanpa bahasa.
-            for (langParam in listOf("&language=en-US", "")) {
-                val vResp = runCatching {
-                    app.get("$BASE_URL/$type/$tmdbId/videos?api_key=$API_KEY$langParam")
-                }.getOrNull() ?: continue
-                if (vResp.code != 200) continue
-                val arr = JSONObject(vResp.text).optJSONArray("results") ?: continue
-                var fb: String? = null
-                for (i in 0 until arr.length()) {
-                    val v = arr.optJSONObject(i) ?: continue
-                    if (v.optString("site") != "YouTube") continue
-                    val key = v.optString("key").ifBlank { null } ?: continue
-                    val url = "https://www.youtube.com/watch?v=$key"
-                    if (v.optString("type") == "Trailer" && v.optBoolean("official", false)) {
-                        trailerUrl = url; break
-                    }
-                    if (fb == null && v.optString("type") == "Trailer") fb = url
-                    if (fb == null) fb = url
-                }
-                if (trailerUrl == null) trailerUrl = fb
-                if (trailerUrl != null) break
+            trailerUrl = pickTrailer(enDetail?.optJSONObject("videos")?.optJSONArray("results"))
+        }
+        if (trailerUrl == null) {
+            val vResp = runCatching {
+                app.get("$BASE_URL/$type/$tmdbId/videos?api_key=$API_KEY", timeout = 15L)
+            }.getOrNull()
+            if (vResp != null && vResp.code == 200) {
+                trailerUrl = pickTrailer(JSONObject(vResp.text).optJSONArray("results"))
             }
         }
 
-        val releaseYear = (detail.optString("release_date").ifBlank { null }
-            ?: detail.optString("first_air_date").ifBlank { null })
+        val releaseYear = (detail.str("release_date") ?: detail.str("first_air_date")
+            ?: enDetail?.str("release_date") ?: enDetail?.str("first_air_date"))
             ?.take(4)?.toIntOrNull()
 
         return TmdbMetadata(
@@ -439,14 +484,14 @@ object TmdbHelper {
     ): JSONObject? {
         val searchUrl = "$BASE_URL/search/tv?api_key=$API_KEY" +
             "&query=${URLEncoder.encode(title, "UTF-8")}&language=en-US"
-        val searchResp = app.get(searchUrl)
+        val searchResp = app.get(searchUrl, timeout = 15L)
         if (searchResp.code != 200) return null
         val results = JSONObject(searchResp.text).optJSONArray("results") ?: return null
         val exact = mutableListOf<JSONObject>()
         for (i in 0 until results.length()) {
             val item = results.optJSONObject(i) ?: continue
-            val names = listOf(item.optString("name"), item.optString("original_name"))
-            if (names.none { it.isNotBlank() && normalize(it) == wanted }) continue
+            val names = listOfNotNull(item.str("name"), item.str("original_name"))
+            if (names.none { normalize(it) == wanted }) continue
             if (originHint != null) {
                 val countries = item.optJSONArray("origin_country")
                 val ok = countries != null && (0 until countries.length())
@@ -460,7 +505,7 @@ object TmdbHelper {
             val id = item.optInt("id", 0)
             if (id == 0) continue
             val detailResp = runCatching {
-                app.get("$BASE_URL/tv/$id?api_key=$API_KEY&language=en-US")
+                app.get("$BASE_URL/tv/$id?api_key=$API_KEY&language=en-US", timeout = 15L)
             }.getOrNull() ?: continue
             if (detailResp.code != 200) continue
             val seasons = JSONObject(detailResp.text).optJSONArray("seasons") ?: continue
@@ -468,7 +513,7 @@ object TmdbHelper {
             for (i in 0 until seasons.length()) {
                 val sObj = seasons.optJSONObject(i) ?: continue
                 if (sObj.optInt("season_number", -1) != season) continue
-                val airYear = sObj.optString("air_date").take(4).toIntOrNull() ?: continue
+                val airYear = sObj.str("air_date")?.take(4)?.toIntOrNull() ?: continue
                 if (kotlin.math.abs(airYear - year) <= 1) hit = true
             }
             if (hit) matches.add(item)
@@ -493,16 +538,13 @@ object TmdbHelper {
         val exact = mutableListOf<JSONObject>()
         for (i in 0 until results.length()) {
             val item = results.optJSONObject(i) ?: continue
-            val names = listOf(
-                item.optString("title"),
-                item.optString("name"),
-                item.optString("original_title"),
-                item.optString("original_name")
+            val names = listOfNotNull(
+                item.str("title"),
+                item.str("name"),
+                item.str("original_title"),
+                item.str("original_name")
             )
-            if (names.any {
-                    it.isNotBlank() && normalize(it).isNotBlank() &&
-                        normalize(it) == wantedNormalized
-                }) {
+            if (names.any { normalize(it).isNotBlank() && normalize(it) == wantedNormalized }) {
                 exact.add(item)
             }
         }
@@ -518,8 +560,7 @@ object TmdbHelper {
         if (year == null) return if (exact.size == 1) exact[0] else null
 
         fun candidateYear(item: JSONObject): Int? =
-            (item.optString("release_date").ifBlank { null }
-                ?: item.optString("first_air_date").ifBlank { null })
+            (item.str("release_date") ?: item.str("first_air_date"))
                 ?.take(4)?.toIntOrNull()
 
         val sameYear = exact.filter { candidateYear(it) == year }
@@ -536,12 +577,15 @@ object TmdbHelper {
     }
 
     private fun cleanTitle(title: String): String = title
+        .replace("&#038;", "&").replace("&amp;", "&")
+        .replace("&#8217;", "'").replace("&#8216;", "'")
         .replace(Regex("""(?i)^(?:nonton|download|streaming|watch)\s+(?:film|movie|series|drama)?\s*"""), "")
         .replace(Regex("""(?i)\s+(?:full\s+movie|full\s+episode|episode\s+\d+.*|ep\s*\d+.*)$"""), "")
         .replace(Regex("""(?i)\s+(?:720p|1080p|480p|360p|4k|uhd|hdr|remux|proper|repack)\b.*$"""), "")
         .replace(Regex("""(?i)\s*[-|:]\s*(?:subtitle|sub)\s+indonesia.*$"""), "")
         .replace(Regex("""(?i)\bseason\s*\d+.*$"""), "")
         .replace(Regex("""(?i)\bs\d{1,2}\s*e\d{1,3}\b.*$"""), "")
+        .replace(Regex("""(?i)\s*\bs\d{1,2}\b\s*$"""), "")
         .replace(Regex("""\s*\(\d{4}\).*$"""), "")
         .replace(Regex("""(?i)\s+(?:subtitle|sub)\s+indonesia.*$"""), "")
         .replace(Regex("""(?i)\s+(?:bluray|web-?dl|webrip|hdrip|dvdrip|hdtv)\b.*$"""), "")
@@ -591,6 +635,9 @@ object TmdbHelper {
             "spinner", "loading", "lazy"
         ).any { it in u }
     }
+
+    private fun JSONObject.str(key: String): String? =
+        if (isNull(key)) null else optString(key).trim().takeIf { it.isNotEmpty() && !it.equals("null", true) }
 
     private fun validPath(path: String?): Boolean =
         !path.isNullOrBlank() && path != "null"

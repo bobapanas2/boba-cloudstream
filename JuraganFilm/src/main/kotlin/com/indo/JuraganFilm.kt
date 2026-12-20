@@ -17,6 +17,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -273,11 +276,19 @@ class JuraganFilm : MainAPI() {
                     !lower.contains("hanya ada di")
             }
         val score = doc.selectFirst("[itemprop='ratingValue']")?.text()?.trim()?.toDoubleOrNull()
-        // Tahun hanya dari meta detail; selector global kena menu tahun
-        // (2017 dst) di header/sidebar.
-        val year = doc.selectFirst(".gmr-movie-innermeta a[href*='/tahun/']")
+        val rawYear = yearOf(rawTitle)
+        val taxYear = doc.selectFirst(".gmr-movie-innermeta a[href*='/tahun/']")
             ?.text()?.trim()?.toIntOrNull()
-            ?: yearOf(rawTitle)
+        var season = Regex("""(?:Season\s*(\d+)|\bS0*(\d{1,2})\b)""", RegexOption.IGNORE_CASE)
+            .find(rawTitle)?.let { m ->
+                (m.groupValues[1].ifBlank { m.groupValues[2] }).toIntOrNull()
+            } ?: 1
+        val explicitSeason1 = Regex("""(?:Season\s*1\b|\bS0*1\b)""", RegexOption.IGNORE_CASE)
+            .containsMatchIn(rawTitle)
+        // Untuk judul "Season 2 2026", taxonomy /tahun/ sering masih
+        // memakai tahun tayang pertama (mis. Good Partner -> 2024).
+        var year = if (season >= 2 && rawYear != null) rawYear else (taxYear ?: rawYear)
+        var displayTitle = title
         val duration = parseDuration(doc.selectFirst(".gmr-movie-runtime")?.text())
         val tags = doc.select(".gmr-movie-innermeta a[href*='/kategori-film/']")
             .map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
@@ -330,8 +341,42 @@ class JuraganFilm : MainAPI() {
             .filter { it in 1..500 }
             .distinct().sorted()
         val isSeries = baseUrl.contains("/film-seri/") || episodeNumbers.size > 1
-        val season = Regex("""Season\s*(\d+)""", RegexOption.IGNORE_CASE)
-            .find(rawTitle)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+        // Beberapa halaman situs salah melabeli Season 2 sebagai judul/tahun
+        // Season 1 (contoh: Family Matters 2024 -2 yang file embed-nya
+        // family.matters.s02.2026.e01.mp4). Intip judul file di config icefile
+        // agar nomor season, tahun musim, dan metadata TMDB tepat.
+        if (isSeries && season == 1 && !explicitSeason1) {
+            val firstIcefile = doc.select("iframe[src], iframe[data-src]")
+                .mapNotNull { fixUrlNull(it.attr("src").ifBlank { it.attr("data-src") }) }
+                .map { it.replace("www.icefile.web.id", "icefile.web.id") }
+                .firstOrNull { it.contains("icefile.web.id") }
+            if (firstIcefile != null) {
+                val cfgTitle = runCatching {
+                    val res = app.get(
+                        firstIcefile,
+                        headers = headers + ("Referer" to baseUrl),
+                        timeout = 8L
+                    )
+                    extractPlayerConfig(res.text)?.optString("title").orEmpty()
+                }.getOrDefault("")
+                if (cfgTitle.isNotBlank()) {
+                    val detectedSeason = Regex(
+                        """(?i)(?:^|[.\s_-])(?:s0*(\d{1,2})|season[.\s_-]*(\d{1,2}))(?:[.\s_-]|$)"""
+                    ).find(cfgTitle)?.let { m ->
+                        (m.groupValues[1].ifBlank { m.groupValues[2] }).toIntOrNull()
+                    }
+                    if (detectedSeason != null && detectedSeason in 2..30) {
+                        season = detectedSeason
+                        if (!Regex("""(?i)\bseason\s*$season\b|\bs0*$season\b""").containsMatchIn(displayTitle)) {
+                            displayTitle = "$displayTitle Season $season"
+                        }
+                        val detectedYear = Regex("""(?:^|[.\s_-])(20\d{2})(?:[.\s_-]|$)""")
+                            .find(cfgTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                        if (detectedYear != null) year = detectedYear
+                    }
+                }
+            }
+        }
 
         val response = if (isSeries) {
             val numbers = episodeNumbers.ifEmpty { listOf(1) }
@@ -343,7 +388,7 @@ class JuraganFilm : MainAPI() {
                     this.episode = ep
                 }
             }
-            newTvSeriesLoadResponse(title, baseUrl, TvType.TvSeries, episodes) {
+            newTvSeriesLoadResponse(displayTitle, baseUrl, TvType.TvSeries, episodes) {
                 this.posterUrl = poster
                 this.plot = plot
                 this.year = year
@@ -355,7 +400,7 @@ class JuraganFilm : MainAPI() {
                 score?.let { this.score = Score.from10(it) }
             }
         } else {
-            newMovieLoadResponse(title, baseUrl, TvType.Movie, baseUrl) {
+            newMovieLoadResponse(displayTitle, baseUrl, TvType.Movie, baseUrl) {
                 this.posterUrl = poster
                 this.plot = plot
                 this.year = year
@@ -837,14 +882,23 @@ class JuraganFilm : MainAPI() {
         }
         val config = extractPlayerConfig(html)
             ?: throw ErrorLoadingException("Konfigurasi pemutar tidak terbaca.")
-        val sealed = config.optString("_s")
-            .ifBlank { throw ErrorLoadingException("Sumber pemutar kosong.") }
-        val salt = config.optString("guardSalt")
-        val payload = unsealSources(sealed, salt, host)
-            ?: throw ErrorLoadingException("Sumber pemutar gagal dibuka.")
-        val sources = payload.optJSONArray("sources")
+        // Format baru icefile.web.id menaruh array "sources" polos langsung
+        // di dalam var C={...} tanpa _s/embChal/embTokUrl. Format lama
+        // memakai _s ter-seal XOR + playToken. Dukung keduanya.
+        val directSources = config.optJSONArray("sources")
+        val payload = if (directSources != null && directSources.length() > 0) {
+            null
+        } else {
+            val sealed = config.optString("_s")
+                .ifBlank { throw ErrorLoadingException("Sumber pemutar kosong.") }
+            val salt = config.optString("guardSalt")
+            unsealSources(sealed, salt, host)
+                ?: throw ErrorLoadingException("Sumber pemutar gagal dibuka.")
+        }
+        val sources = directSources?.takeIf { it.length() > 0 }
+            ?: payload?.optJSONArray("sources")
             ?: throw ErrorLoadingException("Daftar sumber pemutar kosong.")
-        val pk = payload.optString("pk")
+        val pk = payload?.optString("pk").orEmpty()
 
         // Minta token putar; tanpa token stream menjawab 403.
         var playToken = ""
@@ -975,22 +1029,28 @@ class JuraganFilm : MainAPI() {
             throw ErrorLoadingException("Sumber video pemutar kosong.")
         }
         var lastProbeCode = 0
+        val probeResults = coroutineScope {
+            candidates.map { candidate ->
+                async {
+                    val probe = runCatching {
+                        app.get(
+                            candidate.third.url,
+                            headers = candidate.third.headers + ("Range" to "bytes=0-1023"),
+                            timeout = 10L
+                        )
+                    }.getOrNull()
+                    val code = probe?.code ?: 0
+                    val ct = probe?.headers?.get("Content-Type").orEmpty().lowercase()
+                    val ok = probe != null && code in listOf(200, 206) &&
+                        !ct.contains("json") && !ct.contains("html")
+                    Triple(candidate.third, code, ok)
+                }
+            }.awaitAll()
+        }
         val verifiedLinks = mutableListOf<ExtractorLink>()
-        for (candidate in candidates) {
-            val probe = runCatching {
-                app.get(
-                    candidate.third.url,
-                    headers = candidate.third.headers + ("Range" to "bytes=0-1023"),
-                    timeout = 12L
-                )
-            }.getOrNull()
-            lastProbeCode = probe?.code ?: 0
-            val ct = probe?.headers?.get("Content-Type").orEmpty().lowercase()
-            if (probe != null && probe.code in listOf(200, 206) &&
-                !ct.contains("json") && !ct.contains("html")
-            ) {
-                verifiedLinks.add(candidate.third)
-            }
+        for ((link, code, ok) in probeResults) {
+            lastProbeCode = code
+            if (ok) verifiedLinks.add(link)
         }
         if (verifiedLinks.isEmpty()) {
             throw ErrorLoadingException(
