@@ -415,8 +415,8 @@ class Ngefilm : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         try {
-            val areq = app.get(
-                embedUrl,
+            val normEmbed = embedUrl.replace("playhydrax.com", "abyssplayer.com")
+            val areq = app.get(normEmbed,
                 headers = mapOf(
                     "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
                     "Referer" to refererUrl

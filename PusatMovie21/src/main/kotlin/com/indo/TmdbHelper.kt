@@ -225,6 +225,8 @@ object TmdbHelper {
     // Family Matters Korea (Coupang) vs Family Matters Kuwait.
     private fun originHint(hints: List<String>): String? {
         val text = hints.joinToString(" ").lowercase()
+            .replace(Regex("""(?:dubbing|sub(?:title)?)\s+(?:indonesia|indo|malay|malaysia|english|inggris)"""), " ")
+            .replace(Regex("""(?:indo|malay)\s+(?:dub|sub)"""), " ")
         val map = listOf(
             "south korea" to "KR", "korea selatan" to "KR", "drama serial korea" to "KR",
             "serial korea" to "KR", "drama korea" to "KR", "drakor" to "KR",
@@ -249,11 +251,11 @@ object TmdbHelper {
         // tahun gagal total dan metadata tidak pernah menempel.
         val season = if (isMovie) null else
             Regex("""(?i)\bseason\s*(\d{1,2})\b""").find(title)
-                ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..30 }
                 ?: Regex("""(?i)\bs(\d{1,2})\s*e\d{1,3}\b""").find(title)
-                    ?.groupValues?.getOrNull(1)?.toIntOrNull()
-                ?: Regex("""(?i)\bs0*(\d{1,2})\b""").find(title)
-                    ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..30 }
+                ?: Regex("""(?i)(?:^|[\s\-:(])s0*(\d{1,2})(?:$|[\s\-:)])""").find(title)
+                    ?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..30 }
         val cleanTitle = cleanTitle(title)
         // Judul yang ternormalisasi kosong (hanya tanda baca/simbol)
         // tidak boleh dicocokkan: semua kandidat kosong akan terlihat sama.
@@ -579,13 +581,16 @@ object TmdbHelper {
     private fun cleanTitle(title: String): String = title
         .replace("&#038;", "&").replace("&amp;", "&")
         .replace("&#8217;", "'").replace("&#8216;", "'")
+        .replace("&#039;", "'").replace("&apos;", "'")
+        .replace("&#8211;", "-").replace("&#8212;", "-")
+        .replace("&quot;", "\"")
         .replace(Regex("""(?i)^(?:nonton|download|streaming|watch)\s+(?:film|movie|series|drama)?\s*"""), "")
         .replace(Regex("""(?i)\s+(?:full\s+movie|full\s+episode|episode\s+\d+.*|ep\s*\d+.*)$"""), "")
         .replace(Regex("""(?i)\s+(?:720p|1080p|480p|360p|4k|uhd|hdr|remux|proper|repack)\b.*$"""), "")
         .replace(Regex("""(?i)\s*[-|:]\s*(?:subtitle|sub)\s+indonesia.*$"""), "")
         .replace(Regex("""(?i)\bseason\s*\d+.*$"""), "")
         .replace(Regex("""(?i)\bs\d{1,2}\s*e\d{1,3}\b.*$"""), "")
-        .replace(Regex("""(?i)\s*\bs\d{1,2}\b\s*$"""), "")
+        .replace(Regex("""(?i)\s*[-:(]?\bs0*\d{1,2}\b\)?\s*$"""), "")
         .replace(Regex("""\s*\(\d{4}\).*$"""), "")
         .replace(Regex("""(?i)\s+(?:subtitle|sub)\s+indonesia.*$"""), "")
         .replace(Regex("""(?i)\s+(?:bluray|web-?dl|webrip|hdrip|dvdrip|hdtv)\b.*$"""), "")

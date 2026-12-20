@@ -341,8 +341,8 @@ class DrakorID : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         return try {
-            val page = app.get(
-                embedUrl,
+            val normEmbed = embedUrl.replace("playhydrax.com", "abyssplayer.com")
+            val page = app.get(normEmbed,
                 headers = headers + mapOf("Referer" to refererUrl),
                 timeout = 20L
             ).text

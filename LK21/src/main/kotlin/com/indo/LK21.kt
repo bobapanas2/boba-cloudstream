@@ -246,9 +246,9 @@ class LK21 : MainAPI() {
                     val isSeries = typeStr == "series"
                     val href = if (isSeries) "$seriesUrl/$slug" else "$movieUrl/$slug"
 
-                    val rawTitle = item.optString("title").ifBlank { slug }
+                    val rawTitle = item.optString("title").takeIf { it.isNotBlank() && !it.equals("null", true) } ?: slug
                     val title = cleanTitle(rawTitle).ifBlank { rawTitle }
-                    val posterPath = item.optString("poster")
+                    val posterPath = item.optString("poster").takeIf { it.isNotBlank() && !it.equals("null", true) }.orEmpty()
                     val posterUrl = if (posterPath.isNotBlank()) {
                         if (posterPath.startsWith("http")) posterPath else "${thumbBase.trimEnd('/')}/$posterPath"
                     } else null
@@ -377,7 +377,7 @@ class LK21 : MainAPI() {
                         val epNum = epObj.optInt("episode_no", i + 1)
                         val epSlug = epObj.optString("slug")
                         if (epSlug.isBlank()) continue
-                        val epTitle = epObj.optString("title").ifBlank { "S${sNum}E$epNum" }
+                        val epTitle = epObj.optString("title").takeIf { it.isNotBlank() && !it.equals("null", true) } ?: "S${sNum}E$epNum"
                         val epUrl = if (epSlug.startsWith("http")) epSlug else "$seriesUrl/$epSlug"
                         episodes.add(newEpisode(epUrl) {
                             this.name = epTitle
@@ -523,9 +523,7 @@ class LK21 : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         try {
-            val areq = app.get(
-                embedUrl,
-                headers = mapOf(
+            val areq = app.get(embedUrl.replace("playhydrax.com", "abyssplayer.com"), headers = mapOf(
                     "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
                     "Referer" to playerUrl
                 )

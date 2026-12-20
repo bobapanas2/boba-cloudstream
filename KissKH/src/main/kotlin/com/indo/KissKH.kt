@@ -52,7 +52,7 @@ class KissKH : MainAPI() {
     private fun toSearchResponse(obj: JSONObject): SearchResponse? {
         val id = obj.optInt("id", 0)
         if (id == 0) return null
-        val title = obj.optString("title").trim().ifBlank { return null }
+        val title = obj.optString("title").trim().takeIf { it.isNotBlank() && !it.equals("null", true) } ?: return null
         val thumb = obj.optString("thumbnail").trim().takeIf { it.startsWith("http") }
         val epCount = obj.optInt("episodesCount", 0)
         val url = "$mainUrl/Drama/$id"
@@ -79,7 +79,7 @@ class KissKH : MainAPI() {
         for (i in 0 until data.length()) {
             data.optJSONObject(i)?.let { toSearchResponse(it) }?.let { items.add(it) }
         }
-        return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
+        return newHomePageResponse(request.name, items.distinctBy { it.url }, hasNext = items.isNotEmpty())
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
@@ -91,7 +91,7 @@ class KissKH : MainAPI() {
         for (i in 0 until arr.length()) {
             arr.optJSONObject(i)?.let { toSearchResponse(it) }?.let { items.add(it) }
         }
-        return items
+        return items.distinctBy { it.url }
     }
 
     override suspend fun load(url: String): LoadResponse {
@@ -102,7 +102,7 @@ class KissKH : MainAPI() {
         val res = app.get("$mainUrl/api/DramaList/Drama/$id?isq=false", headers = headers, timeout = 20L)
         if (res.code != 200) throw ErrorLoadingException("Detail KissKH gagal dimuat (HTTP ${res.code}).")
         val json = JSONObject(res.text)
-        val title = json.optString("title").trim().ifBlank { "KissKH" }
+        val title = json.optString("title").trim().takeIf { it.isNotBlank() && !it.equals("null", true) } ?: "KissKH"
         val poster = json.optString("thumbnail").trim().takeIf { it.startsWith("http") }
         val plot = json.optString("description").trim().takeIf { it.isNotBlank() && it != "null" }
         val year = json.optString("releaseDate").take(4).toIntOrNull()

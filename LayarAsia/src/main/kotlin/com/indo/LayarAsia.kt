@@ -782,7 +782,7 @@ class LayarAsia : MainAPI() {
     ): Boolean {
         return try {
             val areq = fetchText(
-                embedUrl,
+                embedUrl.replace("playhydrax.com", "abyssplayer.com"),
                 mapOf("Referer" to refererUrl)
             )
 
@@ -799,7 +799,8 @@ class LayarAsia : MainAPI() {
                     "Origin" to "https://playhydrax.com",
                     "Referer" to "https://playhydrax.com/"
                 ),
-                json = JsonAsString(jsonPayload)
+                json = JsonAsString(jsonPayload),
+                timeout = 20L
             ).text
 
             val decJson = JSONObject(decRes)

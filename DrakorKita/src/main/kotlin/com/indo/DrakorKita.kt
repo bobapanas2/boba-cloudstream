@@ -350,7 +350,11 @@ class DrakorKita : MainAPI() {
                 this.recommendations = recommendations
                 if (actors.isNotEmpty()) this.actors = actors
             }
-            TmdbHelper.enrich(response, isMovie = true)
+            TmdbHelper.enrich(
+                response,
+                isMovie = true,
+                hints = tags + listOfNotNull(info["country"], info["negara"], info["network"])
+            )
             return response
         }
 
@@ -398,7 +402,11 @@ class DrakorKita : MainAPI() {
             }
             if (actors.isNotEmpty()) this.actors = actors
         }
-        TmdbHelper.enrich(response, isMovie = false)
+        TmdbHelper.enrich(
+            response,
+            isMovie = false,
+            hints = tags + listOfNotNull(info["country"], info["negara"], info["network"])
+        )
         return response
     }
 

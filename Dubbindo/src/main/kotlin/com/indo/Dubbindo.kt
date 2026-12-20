@@ -139,13 +139,14 @@ class Dubbindo : MainAPI() {
             ?.trim()?.ifBlank { null }
         val year = yearOf(rawTitle)
         val epMatch = Regex("""(?i)\bs0*(\d{1,2})\s*e0*(\d{1,3})\b""").find(rawTitle)
-        val isSeries = epMatch != null
+        val epOnly = Regex("""(?i)\bep(?:isode)?\s*0*(\d{1,3})\b""").find(rawTitle)
+        val isSeries = epMatch != null || epOnly != null
         val tags = listOf("Dubbing Indonesia")
         val recs = parseCards(doc).filterNot { it.url == url }.take(12)
 
         val response = if (isSeries) {
             val s = epMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
-            val e = epMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 1
+            val e = (epMatch?.groupValues?.getOrNull(2) ?: epOnly?.groupValues?.getOrNull(1))?.toIntOrNull() ?: 1
             val episodes = listOf(
                 newEpisode(url) {
                     this.name = "Episode $e"
@@ -169,7 +170,8 @@ class Dubbindo : MainAPI() {
                 this.recommendations = recs
             }
         }
-        TmdbHelper.enrich(response, isMovie = !isSeries, hints = listOf("Indonesia"))
+        // Jangan paksa hint "Indonesia": Dubbindo berisi film Hollywood/anime/drama dubbing Indo.
+        TmdbHelper.enrich(response, isMovie = !isSeries)
         return response
     }
 

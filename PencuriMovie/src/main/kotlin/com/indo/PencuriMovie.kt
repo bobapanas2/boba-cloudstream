@@ -157,7 +157,10 @@ class PencuriMovie : MainAPI() {
                 this.tags = tags
             }
         }
-        TmdbHelper.enrich(response, isMovie = !isSeries, hints = listOf("Malaysia"))
+        val hints = if (tags.any { it.contains("Kepala Bergetar", true) || it.contains("Malay Drama", true) }) {
+            listOf("Malaysia")
+        } else emptyList()
+        TmdbHelper.enrich(response, isMovie = !isSeries, hints = hints)
         return response
     }
 

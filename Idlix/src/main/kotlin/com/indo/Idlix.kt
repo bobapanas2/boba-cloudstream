@@ -324,8 +324,10 @@ class Idlix : MainAPI() {
                                     val epNum = ep.optInt("episodeNumber", 0)
                                     val epId = ep.optString("id", "")
                                     if (epNum > 0) {
-                                        val epName = ep.optString("name").ifBlank { ep.optString("title") }.ifBlank { "S${sNum}E$epNum" }
-                                        val stillPath = ep.optString("stillPath", "")
+                                        val epName = ep.optString("name").takeIf { it.isNotBlank() && !it.equals("null", true) }
+                                            ?: ep.optString("title").takeIf { it.isNotBlank() && !it.equals("null", true) }
+                                            ?: "S${sNum}E$epNum"
+                                        val stillPath = ep.optString("stillPath", "").takeIf { it.isNotBlank() && !it.equals("null", true) }.orEmpty()
                                         val still = if (stillPath.isNotBlank()) "https://image.tmdb.org/t/p/w500$stillPath" else null
                                         val epUrl = fixUrl("/series/$slug/season/$sNum/episode/$epNum") + (if (epId.isNotBlank()) "#episodeId=$epId" else "")
                                         episodeUrls.add(newEpisode(epUrl) {

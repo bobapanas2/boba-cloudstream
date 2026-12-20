@@ -335,8 +335,8 @@ class KawanFilm : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         return try {
-            val page = app.get(
-                embedUrl,
+            val normEmbed = embedUrl.replace("playhydrax.com", "abyssplayer.com")
+            val page = app.get(normEmbed,
                 headers = headers + mapOf("Referer" to refererUrl)
             ).text
             val enc = Regex("""const\s+datas\s*=\s*"([^"]*)"""").find(page)

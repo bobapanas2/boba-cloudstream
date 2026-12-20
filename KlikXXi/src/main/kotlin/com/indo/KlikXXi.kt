@@ -356,7 +356,8 @@ class KlikXXi : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         return try {
-            val page = app.get(embedUrl, headers = headers + mapOf("Referer" to refererUrl), timeout = 20L).text
+            val normEmbed = embedUrl.replace("playhydrax.com", "abyssplayer.com")
+            val page = app.get(normEmbed, headers = headers + mapOf("Referer" to refererUrl), timeout = 20L).text
             val enc = Regex("""const\s+datas\s*=\s*"([^"]*)"""").find(page)?.groupValues?.getOrNull(1) ?: return false
             extractAbyssSubtitles(enc, subtitleCallback)
             val decRes = app.post(
