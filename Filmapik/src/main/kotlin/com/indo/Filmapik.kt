@@ -369,6 +369,42 @@ class Filmapik : MainAPI() {
         }
     }
 
+    private suspend fun emitM3u8Safely(
+        sourceName: String,
+        url: String,
+        referer: String,
+        reqHeaders: Map<String, String>,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val text = runCatching {
+            app.get(url, headers = reqHeaders, timeout = 15L).text
+        }.getOrNull().orEmpty()
+        if (text.contains("#EXT-X-MEDIA:TYPE=AUDIO", ignoreCase = true)) {
+            val maxRes = Regex("""RESOLUTION=\d+x(\d+)""").findAll(text)
+                .mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull() ?: 0
+            val quality = when {
+                maxRes >= 2160 -> Qualities.P2160.value
+                maxRes >= 1440 -> Qualities.P1440.value
+                maxRes >= 1080 -> Qualities.P1080.value
+                maxRes >= 720 -> Qualities.P720.value
+                maxRes >= 480 -> Qualities.P480.value
+                maxRes >= 360 -> Qualities.P360.value
+                else -> Qualities.Unknown.value
+            }
+            callback(
+                newExtractorLink(sourceName, sourceName, url, type = ExtractorLinkType.M3U8) {
+                    this.quality = quality
+                    this.referer = referer
+                    this.headers = reqHeaders
+                }
+            )
+        } else {
+            M3u8Helper.generateM3u8(sourceName, url, referer = referer, headers = reqHeaders)
+                .filterNot { it.url.contains("iframes-", ignoreCase = true) }
+                .forEach(callback)
+        }
+    }
+
     private suspend fun extractPackedMedia(
         embedUrl: String,
         refererUrl: String,
@@ -386,20 +422,26 @@ class Filmapik : MainAPI() {
         }.replace("\\/", "/")
         val origin = runCatching { URI(embedUrl).let { "${it.scheme}://${it.host}" } }.getOrDefault(embedUrl)
         val urls = Regex("""https?://[^"'\\\s<>]+?(?:\.m3u8|\.mp4)(?:\?[^"'\\\s<>]*)?""", RegexOption.IGNORE_CASE)
-            .findAll(combined).map { it.value }.distinct().take(4).toList()
+            .findAll(combined).map { it.value }
+            .filterNot {
+                val lower = it.lowercase()
+                lower.contains("test-videos.co.uk") ||
+                    lower.contains("bigbuckbunny") ||
+                    lower.contains("iframes-")
+            }
+            .distinct().take(4).toList()
+        val reqHeaders = mapOf(
+            "Referer" to "$origin/", "Origin" to origin, "User-Agent" to userAgent, "Accept" to "*/*"
+        )
         for (url in urls) {
             if (url.contains(".m3u8", true)) {
-                M3u8Helper.generateM3u8(name, url, referer = "$origin/", headers = mapOf(
-                    "Referer" to "$origin/", "Origin" to origin, "User-Agent" to userAgent, "Accept" to "*/*"
-                )).forEach(callback)
+                emitM3u8Safely(name, url, "$origin/", reqHeaders, callback)
             } else {
                 callback(
                     newExtractorLink(name, name, url, type = ExtractorLinkType.VIDEO) {
                         this.quality = Qualities.Unknown.value
                         this.referer = "$origin/"
-                        this.headers = mapOf(
-                            "Referer" to "$origin/", "Origin" to origin, "User-Agent" to userAgent, "Accept" to "*/*"
-                        )
+                        this.headers = reqHeaders
                     }
                 )
             }

@@ -243,7 +243,12 @@ class DrakorIDTop : MainAPI() {
                 score?.let { this.score = Score.from10(it) }
             }
         }
-        TmdbHelper.enrich(response, isMovie = !isSeries)
+        val tmdbHints = listOfNotNull(
+            metaValue("Country"),
+            metaValue("Negara"),
+            metaValue("Network")
+        )
+        TmdbHelper.enrich(response, isMovie = !isSeries, hints = tmdbHints)
         return response
     }
 
@@ -327,6 +332,13 @@ class DrakorIDTop : MainAPI() {
                     src.contains("abyssplayer") || src.contains("hydrax") ||
                         src.contains("abyss.to") || src.contains("playhydrax") ->
                         extractAbyss(src, data, dedupSubs, counting)
+                    src.contains("voe.sx") || src.contains("voe-") ||
+                        src.contains("allisonargueworker") -> {
+                        val ok = extractVoe(src, data, counting)
+                        if (!ok) {
+                            loadExtractor(src, data, dedupSubs, counting)
+                        }
+                    }
                     src.contains("my3cloud.com") -> {
                         val before = foundAny
                         loadExtractor(src, data, dedupSubs, counting)
@@ -435,6 +447,126 @@ class DrakorIDTop : MainAPI() {
         }
     }
 
+    // Dekode VOE: redirect -> <script type="application/json"> -> ROT13 ->
+    // hapus junk -> base64 -> char-3 -> reverse -> base64 -> JSON.
+    // Master HLS VOE memakai trek audio terpisah (#EXT-X-MEDIA:TYPE=AUDIO),
+    // sehingga wajib dikirim sebagai URL master.m3u8 utuh agar ada suaranya.
+    private suspend fun extractVoe(
+        embedUrl: String,
+        refererUrl: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            var html = app.get(
+                embedUrl,
+                headers = headers + mapOf("Referer" to refererUrl),
+                timeout = 20L
+            ).text
+            var finalUrl = embedUrl
+            val redir = Regex("""window\.location\.href\s*=\s*['"](https?://[^'"]+)['"]""")
+                .find(html)?.groupValues?.getOrNull(1)
+            if (redir != null) {
+                finalUrl = redir
+                html = app.get(
+                    redir,
+                    headers = headers + mapOf("Referer" to embedUrl),
+                    timeout = 20L
+                ).text
+            }
+            val jsonTag = Regex(
+                """<script\s+type="application/json"[^>]*>([\s\S]*?)</script>""",
+                RegexOption.IGNORE_CASE
+            ).find(html)?.groupValues?.getOrNull(1)?.trim() ?: return false
+            val encoded = org.json.JSONArray(jsonTag).optString(0)
+            if (encoded.isBlank()) return false
+            val rot13 = buildString(encoded.length) {
+                for (c in encoded) {
+                    append(
+                        when (c) {
+                            in 'A'..'Z' -> ('A'.code + (c.code - 'A'.code + 13) % 26).toChar()
+                            in 'a'..'z' -> ('a'.code + (c.code - 'a'.code + 13) % 26).toChar()
+                            else -> c
+                        }
+                    )
+                }
+            }
+            val stripped = rot13.replace(Regex("""(@\$|\^\^|~@|%\?|\*~|!!|#&)"""), "")
+            val step1 = String(Base64.decode(stripped, Base64.DEFAULT), Charsets.UTF_8)
+            val shifted = buildString(step1.length) {
+                for (c in step1) append((c.code - 3).toChar())
+            }.reversed()
+            val decoded = String(Base64.decode(shifted, Base64.DEFAULT), Charsets.UTF_8)
+            val json = JSONObject(decoded)
+            val origin = runCatching {
+                URI(finalUrl).let { "${it.scheme}://${it.host}" }
+            }.getOrDefault("https://voe.sx")
+            val linkHeaders = mapOf(
+                "Referer" to "$origin/",
+                "Origin" to origin,
+                "User-Agent" to userAgent,
+                "Accept" to "*/*"
+            )
+            var emitted = false
+            val hls = json.optString("source").ifBlank { null }
+            if (hls != null && hls.startsWith("http")) {
+                emitM3u8Safely("VOE", hls, "$origin/", linkHeaders, callback)
+                emitted = true
+            }
+            val mp4 = json.optString("direct_access_url").ifBlank { null }
+            if (mp4 != null && mp4.startsWith("http")) {
+                callback(
+                    newExtractorLink("VOE MP4", "VOE MP4", mp4, type = ExtractorLinkType.VIDEO) {
+                        this.quality = Qualities.P720.value
+                        this.referer = "$origin/"
+                        this.headers = linkHeaders
+                    }
+                )
+                emitted = true
+            }
+            emitted
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // Jika master playlist memakai #EXT-X-MEDIA:TYPE=AUDIO (audio terpisah),
+    // kirim master.m3u8 utuh ke ExoPlayer supaya trek video & audio tetap menyatu.
+    private suspend fun emitM3u8Safely(
+        sourceName: String,
+        url: String,
+        referer: String,
+        reqHeaders: Map<String, String>,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val text = runCatching {
+            app.get(url, headers = reqHeaders, timeout = 15L).text
+        }.getOrNull().orEmpty()
+        if (text.contains("#EXT-X-MEDIA:TYPE=AUDIO", ignoreCase = true)) {
+            val maxRes = Regex("""RESOLUTION=\d+x(\d+)""").findAll(text)
+                .mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull() ?: 0
+            val quality = when {
+                maxRes >= 2160 -> Qualities.P2160.value
+                maxRes >= 1440 -> Qualities.P1440.value
+                maxRes >= 1080 -> Qualities.P1080.value
+                maxRes >= 720 -> Qualities.P720.value
+                maxRes >= 480 -> Qualities.P480.value
+                maxRes >= 360 -> Qualities.P360.value
+                else -> Qualities.Unknown.value
+            }
+            callback(
+                newExtractorLink(sourceName, sourceName, url, type = ExtractorLinkType.M3U8) {
+                    this.quality = quality
+                    this.referer = referer
+                    this.headers = reqHeaders
+                }
+            )
+        } else {
+            M3u8Helper.generateM3u8(sourceName, url, referer = referer, headers = reqHeaders)
+                .filterNot { it.url.contains("iframes-", ignoreCase = true) }
+                .forEach(callback)
+        }
+    }
+
     private suspend fun extractPackedMedia(
         embedUrl: String,
         refererUrl: String,
@@ -452,20 +584,26 @@ class DrakorIDTop : MainAPI() {
         }.replace("\\/", "/")
         val origin = runCatching { URI(embedUrl).let { "${it.scheme}://${it.host}" } }.getOrDefault(embedUrl)
         val urls = Regex("""https?://[^"'\\\s<>]+?(?:\.m3u8|\.mp4)(?:\?[^"'\\\s<>]*)?""", RegexOption.IGNORE_CASE)
-            .findAll(combined).map { it.value }.distinct().take(4).toList()
+            .findAll(combined).map { it.value }
+            .filterNot {
+                val lower = it.lowercase()
+                lower.contains("test-videos.co.uk") ||
+                    lower.contains("bigbuckbunny") ||
+                    lower.contains("iframes-")
+            }
+            .distinct().take(4).toList()
+        val reqHeaders = mapOf(
+            "Referer" to "$origin/", "Origin" to origin, "User-Agent" to userAgent, "Accept" to "*/*"
+        )
         for (url in urls) {
             if (url.contains(".m3u8", true)) {
-                M3u8Helper.generateM3u8(name, url, referer = "$origin/", headers = mapOf(
-                    "Referer" to "$origin/", "Origin" to origin, "User-Agent" to userAgent, "Accept" to "*/*"
-                )).forEach(callback)
+                emitM3u8Safely(name, url, "$origin/", reqHeaders, callback)
             } else {
                 callback(
                     newExtractorLink(name, name, url, type = ExtractorLinkType.VIDEO) {
                         this.quality = Qualities.Unknown.value
                         this.referer = "$origin/"
-                        this.headers = mapOf(
-                            "Referer" to "$origin/", "Origin" to origin, "User-Agent" to userAgent, "Accept" to "*/*"
-                        )
+                        this.headers = reqHeaders
                     }
                 )
             }

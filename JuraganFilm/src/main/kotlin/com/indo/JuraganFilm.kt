@@ -963,14 +963,10 @@ class JuraganFilm : MainAPI() {
             q == Qualities.P480.value -> 3
             else -> 5
         }
-        // Kirim SATU link video valid saja (720p dulu, bukan
-        // Original/audio): daftar banyak kualitas membuat player
-        // memilih sendiri dan bisa jatuh ke sumber yang ditolak.
-        // Verifikasi kandidat dengan request range memakai header
-        // persis yang dikirim ke player; coba kandidat berikutnya
-        // bila satu kualitas ditolak sebelum jatuh ke WebView capture.
+        // Kirim SEMUA kualitas video valid yang lolos verifikasi range
+        // (720p di urutan pertama agar default lancar, lalu 1080p,
+        // 360p, 480p, dan Original bila tersedia).
         val candidates = parsed
-            .filter { !it.second || parsed.all { p -> p.second } }
             .sortedWith(
                 compareBy<Triple<Int, Boolean, ExtractorLink>> { rank(it.first, it.second) }
             )
@@ -979,13 +975,13 @@ class JuraganFilm : MainAPI() {
             throw ErrorLoadingException("Sumber video pemutar kosong.")
         }
         var lastProbeCode = 0
-        var verified: ExtractorLink? = null
+        val verifiedLinks = mutableListOf<ExtractorLink>()
         for (candidate in candidates) {
             val probe = runCatching {
                 app.get(
                     candidate.third.url,
                     headers = candidate.third.headers + ("Range" to "bytes=0-1023"),
-                    timeout = 15L
+                    timeout = 12L
                 )
             }.getOrNull()
             lastProbeCode = probe?.code ?: 0
@@ -993,14 +989,14 @@ class JuraganFilm : MainAPI() {
             if (probe != null && probe.code in listOf(200, 206) &&
                 !ct.contains("json") && !ct.contains("html")
             ) {
-                verified = candidate.third
-                break
+                verifiedLinks.add(candidate.third)
             }
         }
-        callback(
-            verified ?: throw ErrorLoadingException(
+        if (verifiedLinks.isEmpty()) {
+            throw ErrorLoadingException(
                 "Stream pemutar menolak header player (HTTP $lastProbeCode)."
             )
-        )
+        }
+        verifiedLinks.forEach { callback(it) }
     }
 }
