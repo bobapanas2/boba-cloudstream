@@ -55,8 +55,11 @@
 | <img src=".github/assets/icons/JuraganFilm.png" width="20" height="20"> Juragan Film | [tv55.juragan.film](https://tv55.juragan.film) | ✅ Stable |
 | <img src=".github/assets/icons/kawanfilm.png" width="20" height="20"> KawanFilm | [web.kawanfilm21.co](https://web.kawanfilm21.co) | ✅ Stable |
 | <img src=".github/assets/icons/KissAsian.png" width="20" height="20"> KissAsian | [kissasians.pro](https://kissasians.pro) | ✅ Stable |
+| <img src="https://kisskh.do/assets/icons/icon-192x192.png" width="20" height="20"> KissKH | [kisskh.do](https://kisskh.do) | ✅ Stable |
 | <img src=".github/assets/icons/KlikXXi.png" width="20" height="20"> KlikXXi | [klikxxi.ac](https://klikxxi.ac) | ✅ Stable |
+| <img src=".github/assets/icons/KlikXXiApp.png" width="20" height="20"> KlikXXi App | [klikxxi.app](https://klikxxi.app) | ✅ Stable |
 | <img src=".github/assets/icons/LayarAsia.png" width="20" height="20"> LayarAsia | [server-2.layar.asia](https://server-2.layar.asia) | ✅ Stable (bila beranda gelap, centang verifikasi sekali di pengaturan plugin ⚙) |
+| <img src=".github/assets/icons/LayarWarna21.png" width="20" height="20"> LayarWarna21 | [layarwarna21.se](https://layarwarna21.se) | ✅ Stable |
 | <img src=".github/assets/icons/LK21.png" width="20" height="20"> LK21 | [tv1.nontondrama.vip](https://tv1.nontondrama.vip) / [tv13.lk21official.cc](https://tv13.lk21official.cc) | ✅ Stable |
 | <img src=".github/assets/icons/MovieBox.png" width="20" height="20"> MovieBox | [themoviebox.org](https://themoviebox.org) | ✅ Stable |
 | <img src=".github/assets/icons/Ngefilm.png" width="20" height="20"> Ngefilm | [new39.ngefilm.site](https://new39.ngefilm.site) | ✅ Stable |
