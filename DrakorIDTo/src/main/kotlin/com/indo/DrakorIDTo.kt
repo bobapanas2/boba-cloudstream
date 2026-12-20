@@ -22,7 +22,7 @@ import java.net.URLEncoder
 // plugin mencoba watch-max, watch-fast, lalu watch-lite dan men-decode player/bunny*.php?v=.
 class DrakorIDTo : MainAPI() {
     override var mainUrl = "https://drakorid.to"
-    override var name = "DrakorID To"
+    override var name = "DrakorID"
     override val hasMainPage = true
     override var lang = "id"
     override val hasDownloadSupport = true
@@ -217,7 +217,7 @@ class DrakorIDTo : MainAPI() {
         val response = if (isSeries) {
             val numbers = epNumbers.ifEmpty { listOf(1) }
             val episodes = numbers.map { ep ->
-                newEpisode("$slug|$ep") {
+                newEpisode("$mainUrl/nonton/$slug/?ep=$ep") {
                     this.name = "Episode $ep"
                     this.season = season
                     this.episode = ep
@@ -230,7 +230,7 @@ class DrakorIDTo : MainAPI() {
                 this.recommendations = recommendations
             }
         } else {
-            newMovieLoadResponse(title, url, TvType.Movie, "$slug|1") {
+            newMovieLoadResponse(title, url, TvType.Movie, "$mainUrl/nonton/$slug/?ep=1") {
                 this.posterUrl = poster
                 this.plot = plot
                 this.year = year
@@ -282,14 +282,18 @@ class DrakorIDTo : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
+        // CloudStream memanggil fixUrl() pada data episode/movie, jadi format
+        // lama "$slug|$ep" bisa berubah menjadi "https://drakorid.to/$slug|$ep".
+        // Tangani format URL baru (?ep=N) maupun format lama (|N).
+        val epFromQuery = Regex("""[?&]ep=(\d+)""").find(data)?.groupValues?.getOrNull(1)
         val slug: String
         val ep: String
         if (data.contains("|")) {
-            slug = data.substringBefore("|").trim()
+            slug = data.substringBefore("|").trim().trimEnd('/').substringAfterLast("/")
             ep = data.substringAfter("|").trim().ifBlank { "1" }
         } else {
-            slug = data.trimEnd('/').substringAfterLast("/")
-            ep = "1"
+            slug = data.substringBefore("?").substringBefore("#").trimEnd('/').substringAfterLast("/")
+            ep = epFromQuery?.ifBlank { "1" } ?: "1"
         }
         val referer = "$mainUrl/nonton/$slug/"
         val linkHeaders = requestHeaders("$mainUrl/", withCookie = false) + ("Origin" to mainUrl)

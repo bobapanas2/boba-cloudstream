@@ -23,7 +23,7 @@ import java.net.URLEncoder
 // (terutama drakorid.store berbasis Abyss/HydraX dan mirror embedorigin.cc).
 class DrakorID : MainAPI() {
     override var mainUrl = "https://drakorid.cam"
-    override var name = "DrakorID"
+    override var name = "Drakor ID cam"
     override val hasMainPage = true
     override var lang = "id"
     override val hasDownloadSupport = true

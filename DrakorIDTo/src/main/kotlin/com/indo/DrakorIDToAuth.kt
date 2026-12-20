@@ -179,7 +179,7 @@ object DrakorIDToAuth {
         refreshStatus()
 
         AlertDialog.Builder(context)
-            .setTitle("DrakorID To — Login")
+            .setTitle("DrakorID — Login")
             .setView(ScrollView(context).apply { addView(layout) })
             .setNegativeButton("Tutup", null)
             .show()

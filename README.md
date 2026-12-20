@@ -41,9 +41,9 @@
 |---|---|---|
 | <img src=".github/assets/icons/ArrowTV.png" width="20" height="20"> ArrowTV | [arrowtv.net](https://arrowtv.net) | ✅ Stable |
 | <img src=".github/assets/icons/BlurayUFR.png" width="20" height="20"> BlurayUFR | [blurayufr.site](https://blurayufr.site) | ✅ Stable |
-| <img src=".github/assets/icons/DrakorID.png" width="20" height="20"> DrakorID | [drakorid.cam](https://drakorid.cam) | ✅ Stable |
+| <img src=".github/assets/icons/DrakorIDTo.png" width="20" height="20"> DrakorID | [drakorid.to](https://drakorid.to) | ⚠️ Login lewat pengaturan plugin (⚙), halaman situs |
+| <img src=".github/assets/icons/DrakorID.png" width="20" height="20"> Drakor ID cam | [drakorid.cam](https://drakorid.cam) | ✅ Stable |
 | <img src=".github/assets/icons/DrakorIDTop.png" width="20" height="20"> DrakorID Top | [indo.drakor-id.top](https://indo.drakor-id.top) | ✅ Stable |
-| <img src=".github/assets/icons/DrakorIDTo.png" width="20" height="20"> DrakorID To | [drakorid.to](https://drakorid.to) | ⚠️ Login lewat pengaturan plugin (⚙), halaman situs |
 | <img src=".github/assets/icons/DrakorKita.png" width="20" height="20"> DrakorKita | [drakor.kita.mobi](https://drakor.kita.mobi) | ✅ Stable |
 | <img src=".github/assets/icons/Dutamovie21.png" width="20" height="20"> Dutamovie21 | [arringtonaccuracy.com](https://arringtonaccuracy.com) | ✅ Stable |
 | <img src=".github/assets/icons/Filem21.png" width="20" height="20"> Filem21 | [tv14.filem21.net](https://tv14.filem21.net) | ✅ Stable |
