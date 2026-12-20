@@ -43,9 +43,13 @@ class JuraganFilm : MainAPI() {
         TvType.Movie, TvType.TvSeries, TvType.AsianDrama, TvType.Anime
     )
 
+    private val userAgent =
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
+
     private val headers
         get() = mapOf(
-            "user-agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36",
+            "User-Agent" to userAgent,
+            "Accept" to "*/*",
             "Accept-Language" to "id-ID,id;q=0.9,en;q=0.8",
             "Referer" to "$mainUrl/"
         )
@@ -562,19 +566,20 @@ class JuraganFilm : MainAPI() {
             runCatching {
                 if (embedUrl.contains("icefile.web.id")) {
                     // Jalur utama: buka konfigurasi pemutar langsung
-                    // (unseal + token), tanpa WebView. Capture WebView
-                    // hanya cadangan bila konfigurasi berubah format.
-                    // Capture WebView host telanjang lebih dulu:
-                    // request yang ditangkap adalah request persis
-                    // yang dipakai pemutar situs di perangkat ini
-                    // (header/token/IP sama), jadi player tidak
-                    // ditolak. Unseal langsung hanya cadangan.
-                    val (caught, _) = catchStream(embedUrl, data)
-                    if (caught != null) {
-                        runCatching { loadIcefileSubtitles(embedUrl, data, subtitleCallback) }
-                        counting(caught)
-                    } else {
+                    // (unseal + token + probe range), tanpa WebView.
+                    // Capture WebView hanya cadangan bila konfigurasi
+                    // atau proteksi pemutar berubah format.
+                    runCatching {
                         loadIcefile(embedUrl, data, subtitleCallback, counting)
+                    }.onFailure { unsealError ->
+                        lastError = unsealError.message
+                        val (caught, _) = catchStream(embedUrl, data)
+                        if (caught != null) {
+                            runCatching { loadIcefileSubtitles(embedUrl, data, subtitleCallback) }
+                            counting(caught)
+                        } else {
+                            throw unsealError
+                        }
                     }
                 } else {
                     loadExtractor(embedUrl, data, subtitleCallback, counting)
@@ -622,7 +627,7 @@ class JuraganFilm : MainAPI() {
                     this.quality = quality
                     this.referer = mediaReferer
                     this.headers = mapOf(
-                        "User-Agent" to (headers["user-agent"] ?: ""),
+                        "User-Agent" to userAgent,
                         "Referer" to mediaReferer,
                         "Origin" to runCatching { URI(mediaReferer).let { "${it.scheme}://${it.host}" } }.getOrDefault(mainUrl),
                         "Accept" to "*/*"
@@ -656,29 +661,39 @@ class JuraganFilm : MainAPI() {
                         view: WebView,
                         request: WebResourceRequest
                     ): WebResourceResponse? {
+                        if (!request.method.equals("GET", ignoreCase = true)) return null
                         val url = request.url.toString()
                         val path = url.substringBefore('?').lowercase()
-                        // Tolak audio/subtitle/segmen/config/gambar dan
-                        // iklan: hanya stream video utuh yang ditangkap.
+                        // Tolak audio/subtitle/segmen/config/gambar, endpoint
+                        // API non-video (mis. /play-token), dan iklan: hanya
+                        // stream video utuh yang ditangkap.
                         val rejected = listOf(
                             ".m4a", ".aac", ".vtt", ".srt", ".ts", ".json",
-                            ".webp", ".jpg", ".jpeg", ".png", ".gif", ".svg"
+                            ".webp", ".jpg", ".jpeg", ".png", ".gif", ".svg",
+                            ".js", ".css", ".wasm", ".ico"
                         ).any { path.endsWith(it) } ||
                             listOf(
+                                "/play-token", "/renew", "/thumbnail", "/thumb",
+                                "/poster", "/sprite", "/preview", "/audio/",
+                                "/subtitle", "/vast", "/track", "/ping", "/beacon",
+                                "/analytics", "/error", "/log", "/info", "/meta",
+                                "/config", "/status", "/health",
                                 "doubleclick", "googlesyndication", "adservice",
                                 "adnxs", "adsystem"
                             ).any { path.contains(it) } ||
                             Regex("""(^|[/._-])(ads?|advert\w*|banner|promo|preroll)([/._-]|$)""")
                                 .containsMatchIn(path)
                         val isMedia = !rejected && (
-                            path.contains("/api/v1/media/") ||
-                                path.endsWith(".mp4") || path.endsWith(".m3u8")
+                            path.endsWith(".mp4") || path.endsWith(".m3u8") ||
+                                (path.contains("/api/v1/media/") &&
+                                    (path.contains("/original/") || path.contains("/encoded/")))
                             )
                         if (isMedia && !found.isCompleted) {
                             val hdrs = (request.requestHeaders ?: emptyMap())
                                 .filterKeys {
                                     it.lowercase() !in setOf(
-                                        "range", "accept-encoding", "connection", "host"
+                                        "range", "accept-encoding", "connection",
+                                        "host", "content-length", "content-type"
                                     )
                                 }
                             found.complete(url to hdrs)
@@ -708,9 +723,20 @@ class JuraganFilm : MainAPI() {
             webView = null
         }
         if (caught == null) return null to true
-        val (streamUrl, hdrs) = caught
-        val streamPath = streamUrl.substringBefore('?')
+        val (rawStreamUrl, hdrs) = caught
+        val streamPath = rawStreamUrl.substringBefore('?')
         val isHls = streamPath.lowercase().endsWith(".m3u8")
+        // Server icefile menolak 403 bila /api/v1/media/... tidak membawa inline=1.
+        val streamUrl = if (
+            !isHls &&
+            rawStreamUrl.contains("/api/v1/media/") &&
+            !Regex("""[?&]inline=""").containsMatchIn(rawStreamUrl)
+        ) {
+            rawStreamUrl + (if (rawStreamUrl.contains("?")) "&" else "?") + "inline=1"
+        } else {
+            rawStreamUrl
+        }
+        val origin = runCatching { URI(embedUrl).let { "${it.scheme}://${it.host}" } }.getOrDefault(embedUrl)
         // Label kualitas dari path bila ada (mis. /720p/, _1080., 1280x544).
         val qualityToken = Regex(
             """(\d{3,4}\s*[x\u00d7]\s*\d{3,4}|(?:2160|1440|1080|720|480|360)p)""",
@@ -720,16 +746,22 @@ class JuraganFilm : MainAPI() {
                 .find(streamPath)?.groupValues?.get(1)
         val quality = qualityOf(qualityToken)
         val label = if (quality == Qualities.Unknown.value) name else "$name ${quality}p"
-        // Header default di bawah hdrs tangkapan: hdrs menang, tetapi
-        // Referer/User-Agent tetap ada bila tangkapan tidak membawanya.
+        // Header default di bawah hdrs tangkapan: hdrs menang bila tidak kosong,
+        // tetapi Referer/Origin/User-Agent/Accept:*/* selalu tersedia.
         val mergedHeaders = linkedMapOf(
             "Referer" to embedUrl,
-            "User-Agent" to (headers["user-agent"] ?: "")
+            "Origin" to origin,
+            "User-Agent" to userAgent,
+            "Accept" to "*/*"
         )
         for ((key, value) in hdrs) {
+            if (value.isBlank()) continue
             mergedHeaders.keys.firstOrNull { it.equals(key, ignoreCase = true) }
                 ?.let { mergedHeaders.remove(it) }
             mergedHeaders[key] = value
+        }
+        if (mergedHeaders.entries.none { it.key.equals("Accept", ignoreCase = true) && it.value.isNotBlank() }) {
+            mergedHeaders["Accept"] = "*/*"
         }
         return newExtractorLink(
             name,
@@ -829,22 +861,32 @@ class JuraganFilm : MainAPI() {
                 .put("framed", 1)
                 .toString()
             // Permintaan token harus tampak seperti fetch same-origin dari
-            // halaman pemutar (Origin + Sec-Fetch-*); tanpa itu server
-            // menjawab 403 dan stream tanpa token ikut 403.
+            // halaman pemutar (Origin + Accept: */* + Sec-Fetch-*); tanpa itu
+            // server menjawab 403 dan stream tanpa token ikut 403.
+            val tokenHeaders = headers + mapOf(
+                "Referer" to embedUrl,
+                "Origin" to origin,
+                "Accept" to "*/*",
+                "Content-Type" to "application/json",
+                "X-Requested-With" to "fetch",
+                "Sec-Fetch-Site" to "same-origin",
+                "Sec-Fetch-Mode" to "cors",
+                "Sec-Fetch-Dest" to "empty"
+            )
             val tokenResp = runCatching {
                 app.post(
                     origin + tokenPath,
-                    headers = headers + mapOf(
-                        "Referer" to embedUrl,
-                        "Origin" to origin,
-                        "Content-Type" to "application/json",
-                        "X-Requested-With" to "fetch",
-                        "Sec-Fetch-Site" to "same-origin",
-                        "Sec-Fetch-Mode" to "cors",
-                        "Sec-Fetch-Dest" to "empty"
-                    ),
+                    headers = tokenHeaders,
                     json = JsonAsString(body),
                     timeout = 20L
+                )
+            }.getOrNull() ?: runCatching {
+                app.post(
+                    origin + tokenPath,
+                    headers = tokenHeaders,
+                    json = JsonAsString(body),
+                    interceptor = cfKiller,
+                    timeout = 30L
                 )
             }.getOrNull()
             if (tokenResp != null) {
@@ -896,15 +938,13 @@ class JuraganFilm : MainAPI() {
                     ) {
                         this.quality = quality
                         this.referer = embedUrl
-                        // Server menolak UA okhttp dan Referer host
-                        // www; player wajib menerima UA browser +
-                        // Referer embed telanjang persis. Kunci
-                        // header ditulis dua casing agar jalur
-                        // player mana pun (Cronet/OkHttp) membacanya.
+                        // Server menolak UA okhttp, header tanpa Accept: */*,
+                        // dan Referer host www; player wajib menerima UA browser,
+                        // Accept: */*, Origin, dan Referer embed telanjang persis.
                         this.headers = mapOf(
                             "Referer" to embedUrl,
                             "Origin" to origin,
-                            "User-Agent" to (headers["user-agent"] ?: ""),
+                            "User-Agent" to userAgent,
                             "Accept" to "*/*"
                         )
                     }
@@ -926,14 +966,41 @@ class JuraganFilm : MainAPI() {
         // Kirim SATU link video valid saja (720p dulu, bukan
         // Original/audio): daftar banyak kualitas membuat player
         // memilih sendiri dan bisa jatuh ke sumber yang ditolak.
-        val best = parsed
+        // Verifikasi kandidat dengan request range memakai header
+        // persis yang dikirim ke player; coba kandidat berikutnya
+        // bila satu kualitas ditolak sebelum jatuh ke WebView capture.
+        val candidates = parsed
             .filter { !it.second || parsed.all { p -> p.second } }
             .sortedWith(
                 compareBy<Triple<Int, Boolean, ExtractorLink>> { rank(it.first, it.second) }
             )
             .distinctBy { it.third.url.substringBefore("?") }
-            .firstOrNull()
-            ?: throw ErrorLoadingException("Sumber video pemutar kosong.")
-        callback(best.third)
+        if (candidates.isEmpty()) {
+            throw ErrorLoadingException("Sumber video pemutar kosong.")
+        }
+        var lastProbeCode = 0
+        var verified: ExtractorLink? = null
+        for (candidate in candidates) {
+            val probe = runCatching {
+                app.get(
+                    candidate.third.url,
+                    headers = candidate.third.headers + ("Range" to "bytes=0-1023"),
+                    timeout = 15L
+                )
+            }.getOrNull()
+            lastProbeCode = probe?.code ?: 0
+            val ct = probe?.headers?.get("Content-Type").orEmpty().lowercase()
+            if (probe != null && probe.code in listOf(200, 206) &&
+                !ct.contains("json") && !ct.contains("html")
+            ) {
+                verified = candidate.third
+                break
+            }
+        }
+        callback(
+            verified ?: throw ErrorLoadingException(
+                "Stream pemutar menolak header player (HTTP $lastProbeCode)."
+            )
+        )
     }
 }
