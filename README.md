@@ -60,6 +60,7 @@
 | <img src=".github/assets/icons/GfyMultimedx.png" width="20" height="20"> GfyMultimedx | [gfymultimedx.online](https://gfymultimedx.online) | ⚠️ Login lewat pengaturan plugin (⚙), halaman situs |
 | <img src=".github/assets/icons/GudangFilm.jpg" width="20" height="20"> GudangFilm | [gudangfilm.surf](https://gudangfilm.surf) | ✅ Stable |
 | <img src=".github/assets/icons/Idlix.png" width="20" height="20"> Idlix | [z4.idlixku.com](https://z4.idlixku.com) | ✅ Stable |
+| <img src=".github/assets/icons/IndoXXIdlix.png" width="20" height="20"> IndoXXIdlix | [indoxxidlix.asia](https://indoxxidlix.asia) | ✅ Stable |
 | <img src=".github/assets/icons/JuraganFilm.png" width="20" height="20"> Juragan Film | [tv55.juragan.film](https://tv55.juragan.film) | ✅ Stable |
 | <img src=".github/assets/icons/kawanfilm.png" width="20" height="20"> KawanFilm | [web.kawanfilm21.co](https://web.kawanfilm21.co) | ✅ Stable |
 | <img src=".github/assets/icons/KissAsian.png" width="20" height="20"> KissAsian | [kissasians.pro](https://kissasians.pro) | ✅ Stable |
@@ -72,6 +73,7 @@
 | <img src=".github/assets/icons/MovieBox.png" width="20" height="20"> MovieBox | [themoviebox.org](https://themoviebox.org) | ✅ Stable |
 | <img src=".github/assets/icons/Ngefilm.png" width="20" height="20"> Ngefilm | [new39.ngefilm.site](https://new39.ngefilm.site) | ✅ Stable |
 | <img src=".github/assets/icons/Nomat.png" width="20" height="20"> Nomat | [nomat.world](https://nomat.world) | ✅ Stable |
+| <img src=".github/assets/icons/NontonDramaBlog.jpg" width="20" height="20"> NontonDramaBlog | [nontondrama.blog](https://nontondrama.blog) | ✅ Stable |
 | <img src=".github/assets/icons/Oppadrama.png" width="20" height="20"> Oppadrama | [oppadrama.io](https://oppadrama.io) | ✅ Stable |
 | <img src=".github/assets/icons/PencuriMovie.ico" width="20" height="20"> PencuriMovie | [pencurimovie.cfd](https://pencurimovie.cfd) | ✅ Stable |
 | <img src=".github/assets/icons/PusatFilm.png" width="20" height="20"> PusatFilm | [new3.pusatfilm21info.com](https://new3.pusatfilm21info.com) | ✅ Stable |
