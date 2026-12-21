@@ -18,12 +18,12 @@ import org.jsoup.nodes.Element
 import java.net.URI
 import java.net.URLEncoder
 
-// KlikXXi (klikxxi.ac, tema Muvipro WordPress).
+// KlikXXi (klikxxi.pro, tema Muvipro WordPress).
 // Katalog situs ditampilkan apa adanya tanpa penyaringan.
 // Pemutar dimuat lewat AJAX tema (action=muvipro_player_content, tab p1..p5:
 // morencius packed HLS, Abyss/HydraX, dan mirror lain).
 class KlikXXi : MainAPI() {
-    override var mainUrl = "https://klikxxi.ac"
+    override var mainUrl = "https://klikxxi.pro"
     override var name = "KlikXXi"
     override val hasMainPage = true
     override var lang = "id"
@@ -136,7 +136,7 @@ class KlikXXi : MainAPI() {
     private fun toSearchResponse(element: Element): SearchResponse? {
         val linkEl = element.selectFirst("h2.entry-title a, .entry-title a, .content-thumbnail a") ?: return null
         val href = fixUrlNull(linkEl.attr("href")) ?: return null
-        if (!href.startsWith(mainUrl)) return null
+        if (!href.contains("klikxxi", ignoreCase = true)) return null
         val titleEl = element.selectFirst(".entry-title a")
         val textTitle = titleEl?.text()?.trim()?.ifBlank { null }
         val rawTitle = if (textTitle != null && (textTitle.endsWith("…") || textTitle.endsWith("..."))) {

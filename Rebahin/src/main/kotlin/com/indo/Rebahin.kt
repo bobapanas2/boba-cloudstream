@@ -18,10 +18,10 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
-// Plugin Rebahin menunjuk REBAHIN21 (rebahin21.cloud, tema Muvipro WordPress).
+// Plugin Rebahin menunjuk REBAHIN21 (rebahin21.cv, tema Muvipro WordPress).
 // Katalog situs ditampilkan apa adanya, tanpa penyaringan kategori.
 class Rebahin : MainAPI() {
-    override var mainUrl = "https://rebahin21.cloud"
+    override var mainUrl = "https://rebahin21.cv"
     override var name = "Rebahin"
     override val hasMainPage = true
     override var lang = "id"
@@ -229,7 +229,7 @@ class Rebahin : MainAPI() {
     private fun toSearchResponse(element: Element): SearchResponse? {
         val linkEl = element.selectFirst("h2.entry-title a, .entry-title a, .content-thumbnail a") ?: return null
         val href = fixUrlNull(linkEl.attr("href")) ?: return null
-        if (!href.startsWith(mainUrl)) return null
+        if (!href.contains("rebahin21", ignoreCase = true)) return null
 
         val rawTitle = element.selectFirst(".entry-title a")?.text()?.trim()?.ifBlank { null }
             ?: linkEl.attr("title").trim().ifBlank { null }

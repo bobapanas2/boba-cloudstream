@@ -64,7 +64,7 @@
 | <img src=".github/assets/icons/kawanfilm.png" width="20" height="20"> KawanFilm | [web.kawanfilm21.co](https://web.kawanfilm21.co) | ✅ Stable |
 | <img src=".github/assets/icons/KissAsian.png" width="20" height="20"> KissAsian | [kissasians.pro](https://kissasians.pro) | ✅ Stable |
 | <img src="https://kisskh.do/assets/icons/icon-192x192.png" width="20" height="20"> KissKH | [kisskh.do](https://kisskh.do) | ✅ Stable |
-| <img src=".github/assets/icons/KlikXXi.png" width="20" height="20"> KlikXXi | [klikxxi.ac](https://klikxxi.ac) | ✅ Stable |
+| <img src=".github/assets/icons/KlikXXi.png" width="20" height="20"> KlikXXi | [klikxxi.pro](https://klikxxi.pro) | ✅ Stable |
 | <img src=".github/assets/icons/KlikXXiApp.png" width="20" height="20"> KlikXXi App | [klikxxi.app](https://klikxxi.app) | ✅ Stable |
 | <img src=".github/assets/icons/LayarAsia.png" width="20" height="20"> LayarAsia | [server-2.layar.asia](https://server-2.layar.asia) | ✅ Stable (bila beranda gelap, centang verifikasi sekali di pengaturan plugin ⚙) |
 | <img src=".github/assets/icons/LayarWarna21.png" width="20" height="20"> LayarWarna21 | [layarwarna21.se](https://layarwarna21.se) | ✅ Stable |
@@ -76,7 +76,7 @@
 | <img src=".github/assets/icons/PencuriMovie.ico" width="20" height="20"> PencuriMovie | [pencurimovie.cfd](https://pencurimovie.cfd) | ✅ Stable |
 | <img src=".github/assets/icons/PusatFilm.png" width="20" height="20"> PusatFilm | [new3.pusatfilm21info.com](https://new3.pusatfilm21info.com) | ✅ Stable |
 | <img src=".github/assets/icons/PusatMovie21.png" width="20" height="20"> PusatMovie21 | [pusatmovie21.cc](https://pusatmovie21.cc) | ✅ Stable |
-| <img src=".github/assets/icons/Rebahin.png" width="20" height="20"> Rebahin | [rebahin21.cloud](https://rebahin21.cloud) | ✅ Stable |
+| <img src=".github/assets/icons/Rebahin.png" width="20" height="20"> Rebahin | [rebahin21.cv](https://rebahin21.cv) | ✅ Stable |
 | <img src=".github/assets/icons/SarangFilm21.png" width="20" height="20"> SarangFilm21 | [sarangfilm.global](https://sarangfilm.global) | ✅ Stable |
 | <img src=".github/assets/icons/Savefilm21.png" width="20" height="20"> Savefilm21 | [new13.savefilm21info.com](https://new13.savefilm21info.com) | ✅ Stable |
 | <img src=".github/assets/icons/Terbit21.png" width="20" height="20"> Terbit21 | [terbit21official.onl](https://terbit21official.onl) | ✅ Stable |
