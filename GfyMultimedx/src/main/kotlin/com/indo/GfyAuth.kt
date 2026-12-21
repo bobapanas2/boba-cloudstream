@@ -2,7 +2,12 @@ package com.indo
 
 import android.app.AlertDialog
 import android.content.Context
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -177,20 +182,55 @@ object GfyAuth {
      * disimpan untuk plugin.
      */
     fun showWebLogin(context: Context, onDone: (String) -> Unit) {
-        val webView = WebView(context)
-        webView.settings.javaScriptEnabled = true
-        webView.settings.domStorageEnabled = true
-        webView.webViewClient = WebViewClient()
+        val webView = WebView(context).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            webViewClient = WebViewClient()
+            isFocusable = true
+            isFocusableInTouchMode = true
+            setOnTouchListener { v, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP -> {
+                        if (!v.hasFocus()) v.requestFocus()
+                    }
+                }
+                false
+            }
+        }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+
+        // Beri tinggi eksplisit agar input tetap nyaman terlihat saat keyboard muncul.
+        val desiredHeight = (context.resources.displayMetrics.heightPixels * 0.62f).toInt()
+        val container = FrameLayout(context).apply {
+            addView(
+                webView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    desiredHeight
+                )
+            )
+        }
+
         val dialog = AlertDialog.Builder(context)
             .setTitle("Login GfyMultimedx di halaman situs")
-            .setView(webView)
+            .setView(container)
             .setPositiveButton("Sudah login, simpan sesi", null)
             .setNegativeButton("Batal", null)
             .create()
         dialog.setOnDismissListener { webView.destroy() }
         dialog.show()
+        // AlertDialog tanpa EditText bawaan menandai window dengan FLAG_NOT_FOCUSABLE /
+        // FLAG_ALT_FOCUSABLE_IM sehingga keyboard Android tidak mau muncul di input WebView.
+        dialog.window?.let { win ->
+            win.clearFlags(
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+            )
+            @Suppress("DEPRECATION")
+            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        webView.requestFocus(View.FOCUS_DOWN)
         // Cookie laravel-session juga ada untuk pengunjung anonim,
         // jadi verifikasi dulu halaman benar-benar sudah masuk
         // (bukan halaman masuk, ada penanda keluar/akun) sebelum
