@@ -39,11 +39,13 @@
 
 | Plugin | Situs | Status |
 |---|---|---|
+| <img src=".github/assets/icons/Anichin.webp" width="20" height="20"> Anichin | [anichin.my](https://anichin.my) | ✅ Stable |
 | <img src=".github/assets/icons/ArrowTV.png" width="20" height="20"> ArrowTV | [arrowtv.net](https://arrowtv.net) | ✅ Stable |
 | <img src=".github/assets/icons/AsianCTV.png" width="20" height="20"> AsianCTV | [asianctv.in](https://asianctv.in) | ✅ Stable |
 | <img src=".github/assets/icons/AyoNonton.png" width="20" height="20"> AyoNonton | [ayononton.digital](https://ayononton.digital) | ✅ Stable |
 | <img src=".github/assets/icons/BioskopKeren.png" width="20" height="20"> BioskopKeren | [bioskopkeren.top](https://bioskopkeren.top) | ✅ Stable |
 | <img src=".github/assets/icons/BlurayUFR.png" width="20" height="20"> BlurayUFR | [blurayufr.site](https://blurayufr.site) | ✅ Stable |
+| <img src=".github/assets/icons/BilibiliTV.ico" width="20" height="20"> Bstation (Bilibili.tv) | [www.bilibili.tv/id](https://www.bilibili.tv/id) | ✅ Stable (tanpa login ≤480P; login akun sendiri di ⚙ untuk HD) |
 | <img src=".github/assets/icons/DoramaIndo.svg" width="20" height="20"> DoramaIndo | [doramaindo.ai](https://doramaindo.ai) | ✅ Stable |
 | <img src=".github/assets/icons/DrakorIDTo.png" width="20" height="20"> DrakorID | [drakorid.to](https://drakorid.to) | ⚠️ Login lewat pengaturan plugin (⚙), halaman situs |
 | <img src=".github/assets/icons/DrakorID.png" width="20" height="20"> Drakor ID cam | [drakorid.cam](https://drakorid.cam) | ✅ Stable |
