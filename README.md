@@ -40,12 +40,16 @@
 | Plugin | Situs | Status |
 |---|---|---|
 | <img src=".github/assets/icons/Anichin.webp" width="20" height="20"> Anichin | [anichin.my](https://anichin.my) | ✅ Stable |
+| <img src=".github/assets/icons/Animasu.png" width="20" height="20"> Animasu | [animasuid.com](https://animasuid.com) | ✅ Stable |
+| <img src=".github/assets/icons/AnimeIndo.png" width="20" height="20"> AnimeIndo | [anime-indo.lol](https://anime-indo.lol) | ✅ Stable |
 | <img src=".github/assets/icons/ArrowTV.png" width="20" height="20"> ArrowTV | [arrowtv.net](https://arrowtv.net) | ✅ Stable |
 | <img src=".github/assets/icons/AsianCTV.png" width="20" height="20"> AsianCTV | [asianctv.in](https://asianctv.in) | ✅ Stable |
 | <img src=".github/assets/icons/AyoNonton.png" width="20" height="20"> AyoNonton | [ayononton.digital](https://ayononton.digital) | ✅ Stable |
 | <img src=".github/assets/icons/BioskopKeren.png" width="20" height="20"> BioskopKeren | [bioskopkeren.top](https://bioskopkeren.top) | ✅ Stable |
 | <img src=".github/assets/icons/BlurayUFR.png" width="20" height="20"> BlurayUFR | [blurayufr.site](https://blurayufr.site) | ✅ Stable |
 | <img src=".github/assets/icons/BilibiliTV.ico" width="20" height="20"> Bstation (Bilibili.tv) | [www.bilibili.tv/id](https://www.bilibili.tv/id) | ✅ Stable (tanpa login ≤480P; login akun sendiri di ⚙ untuk HD) |
+| <img src=".github/assets/icons/CA3D.png" width="20" height="20"> CA3D | [ca3d.site](https://ca3d.site) | ✅ Stable |
+| <img src=".github/assets/icons/Donghub.png" width="20" height="20"> Donghub | [donghive.vip](https://donghive.vip) | ✅ Stable |
 | <img src=".github/assets/icons/DoramaIndo.svg" width="20" height="20"> DoramaIndo | [doramaindo.ai](https://doramaindo.ai) | ✅ Stable |
 | <img src=".github/assets/icons/DrakorIDTo.png" width="20" height="20"> DrakorID | [drakorid.to](https://drakorid.to) | ⚠️ Login lewat pengaturan plugin (⚙), halaman situs |
 | <img src=".github/assets/icons/DrakorID.png" width="20" height="20"> Drakor ID cam | [drakorid.cam](https://drakorid.cam) | ✅ Stable |
@@ -69,22 +73,30 @@
 | <img src="https://kisskh.do/assets/icons/icon-192x192.png" width="20" height="20"> KissKH | [kisskh.do](https://kisskh.do) | ✅ Stable |
 | <img src=".github/assets/icons/KlikXXi.png" width="20" height="20"> KlikXXi | [klikxxi.pro](https://klikxxi.pro) | ✅ Stable |
 | <img src=".github/assets/icons/KlikXXiApp.png" width="20" height="20"> KlikXXi App | [klikxxi.app](https://klikxxi.app) | ✅ Stable |
+| <img src=".github/assets/icons/Kuramanime.png" width="20" height="20"> Kuramanime | [v21.kuramanime.bet](https://v21.kuramanime.bet) | ✅ Stable |
+| <img src=".github/assets/icons/Kuronime.png" width="20" height="20"> Kuronime | [kuronime.sbs](https://kuronime.sbs) | ✅ Stable |
 | <img src=".github/assets/icons/LayarAsia.png" width="20" height="20"> LayarAsia | [server-2.layar.asia](https://server-2.layar.asia) | ✅ Stable (bila beranda gelap, centang verifikasi sekali di pengaturan plugin ⚙) |
 | <img src=".github/assets/icons/LayarWarna21.png" width="20" height="20"> LayarWarna21 | [layarwarna21.se](https://layarwarna21.se) | ✅ Stable |
 | <img src=".github/assets/icons/LK21.png" width="20" height="20"> LK21 | [tv1.nontondrama.vip](https://tv1.nontondrama.vip) / [tv13.lk21official.cc](https://tv13.lk21official.cc) | ✅ Stable |
 | <img src=".github/assets/icons/MovieBox.png" width="20" height="20"> MovieBox | [themoviebox.org](https://themoviebox.org) | ✅ Stable |
 | <img src=".github/assets/icons/Ngefilm.png" width="20" height="20"> Ngefilm | [new39.ngefilm.site](https://new39.ngefilm.site) | ✅ Stable |
+| <img src=".github/assets/icons/Nimegami.png" width="20" height="20"> Nimegami | [nimegami.id](https://nimegami.id) | ✅ Stable |
 | <img src=".github/assets/icons/Nomat.png" width="20" height="20"> Nomat | [nomat.world](https://nomat.world) | ✅ Stable |
 | <img src=".github/assets/icons/NontonDramaBlog.jpg" width="20" height="20"> NontonDramaBlog | [nontondrama.blog](https://nontondrama.blog) | ✅ Stable |
+| <img src=".github/assets/icons/Oploverz.png" width="20" height="20"> Oploverz | [oploverz.ch](https://oploverz.ch) | ✅ Stable |
 | <img src=".github/assets/icons/Oppadrama.png" width="20" height="20"> Oppadrama | [oppadrama.io](https://oppadrama.io) | ✅ Stable |
+| <img src=".github/assets/icons/Otakudesu.png" width="20" height="20"> Otakudesu | [otakudesu.blog](https://otakudesu.blog) | ✅ Stable |
 | <img src=".github/assets/icons/PencuriMovie.ico" width="20" height="20"> PencuriMovie | [pencurimovie.cfd](https://pencurimovie.cfd) | ✅ Stable |
 | <img src=".github/assets/icons/PusatFilm.png" width="20" height="20"> PusatFilm | [new3.pusatfilm21info.com](https://new3.pusatfilm21info.com) | ✅ Stable |
 | <img src=".github/assets/icons/PusatMovie21.png" width="20" height="20"> PusatMovie21 | [pusatmovie21.cc](https://pusatmovie21.cc) | ✅ Stable |
 | <img src=".github/assets/icons/Rebahin.png" width="20" height="20"> Rebahin | [rebahin21.cv](https://rebahin21.cv) | ✅ Stable |
 | <img src=".github/assets/icons/SarangFilm21.png" width="20" height="20"> SarangFilm21 | [sarangfilm.global](https://sarangfilm.global) | ✅ Stable |
 | <img src=".github/assets/icons/Savefilm21.png" width="20" height="20"> Savefilm21 | [new13.savefilm21info.com](https://new13.savefilm21info.com) | ✅ Stable |
+| <img src=".github/assets/icons/Sokuja.png" width="20" height="20"> Sokuja | [x6.sokuja.uk](https://x6.sokuja.uk) | ✅ Stable |
 | <img src=".github/assets/icons/Terbit21.png" width="20" height="20"> Terbit21 | [terbit21official.onl](https://terbit21official.onl) | ✅ Stable |
+| <img src=".github/assets/icons/TokusatsuIndo.png" width="20" height="20"> TokusatsuIndo | [www.tokusatsuindo.com](https://www.tokusatsuindo.com) | ✅ Stable |
 | <img src=".github/assets/icons/WgFilm21.webp" width="20" height="20"> WgFilm21 | [alternatif5.wgfilm21.net](https://alternatif5.wgfilm21.net) | ✅ Stable |
+| <img src=".github/assets/icons/YunshanID.png" width="20" height="20"> YunshanID | [yunshanid.site](https://yunshanid.site) | ✅ Stable |
 | <img src=".github/assets/icons/ZeroOneNonton.webp" width="20" height="20"> 01NONTON | [176.125.243.211](https://176.125.243.211) | ✅ Stable |
 
 ## Terima Kasih
