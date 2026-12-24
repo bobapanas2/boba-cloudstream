@@ -1,6 +1,5 @@
 package com.indo
 
-import android.util.Base64
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
@@ -15,10 +14,11 @@ import java.net.URLEncoder
 // Memakai REST API resmi api.bilibili.tv/intl/gateway/web/...
 // Mendukung konten OGV resmi (/id/play/<season_id>: anime, donghua, serial)
 // sekaligus video UGC (/id/video/<aid>: drakor, drachin, film, variety, dll.)
-// lewat /v2/search_v2.
-// Video DASH non-DRM (video/mp4 + audio/mp4) dirakit menjadi MPD inline (data URI)
-// lengkap dengan subtitle Bahasa Indonesia (.ass).
-// Mode tamu: hingga 480P (beberapa UGC hingga 720P). Login akun sendiri di pengaturan
+// lewat /v2/search_v2 serta beranda trending SSR.
+// Pemutaran memakai URL HTTPS fMP4 (.m4s) langsung + audioTracks bawaan CloudStream 3
+// (MergingMediaSource di CS3IPlayer — menghindari data: URI yang ditolak OkHttpDataSource)
+// dan mengutamakan mirror Akamai (akamaized.net) agar bebas HTTP 403.
+// Mode tamu: OGV hingga 480P (beberapa UGC hingga 720P). Login akun sendiri di pengaturan
 // plugin (⚙) untuk kualitas lebih tinggi sesuai hak akun pengguna.
 class BilibiliTV : MainAPI() {
     override var mainUrl = "https://www.bilibili.tv"
@@ -328,12 +328,6 @@ class BilibiliTV : MainAPI() {
         return response
     }
 
-    private fun xmlEsc(raw: String): String = raw
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-
     private fun qualityOf(qn: Int): Int = when {
         qn >= 112 -> Qualities.P1080.value
         qn >= 80 -> Qualities.P1080.value
@@ -343,58 +337,22 @@ class BilibiliTV : MainAPI() {
         else -> Qualities.Unknown.value
     }
 
-    private fun buildDashMpd(
-        durationMs: Long,
-        videoObj: JSONObject,
-        audioObj: JSONObject?
-    ): String {
-        val durSec = (durationMs.coerceAtLeast(1000L) / 1000.0)
-        val vUrl = xmlEsc(videoObj.optString("url"))
-        val vMime = xmlEsc(videoObj.optString("mime_type", "video/mp4"))
-        val vCodecs = xmlEsc(videoObj.optString("codecs", "avc1.64001F"))
-        val vWidth = videoObj.optInt("width", 852)
-        val vHeight = videoObj.optInt("height", 480)
-        val vBw = videoObj.optInt("bandwidth", 250000)
-        val vSeg = videoObj.optJSONObject("segment_base")
-        val vInit = xmlEsc(vSeg?.optString("range", "0-900") ?: "0-900")
-        val vIdx = xmlEsc(vSeg?.optString("index_range", "901-3000") ?: "901-3000")
-
-        val audioBlock = if (audioObj != null && audioObj.optString("url").startsWith("http")) {
-            val aUrl = xmlEsc(audioObj.optString("url"))
-            val aMime = xmlEsc(audioObj.optString("mime_type", "audio/mp4"))
-            val aCodecs = xmlEsc(audioObj.optString("codecs", "mp4a.40.2"))
-            val aBw = audioObj.optInt("bandwidth", 96000)
-            val aSeg = audioObj.optJSONObject("segment_base")
-            val aInit = xmlEsc(aSeg?.optString("range", "0-800") ?: "0-800")
-            val aIdx = xmlEsc(aSeg?.optString("index_range", "801-3000") ?: "801-3000")
-            """
-            <AdaptationSet contentType="audio" mimeType="$aMime" segmentAlignment="true">
-              <Representation id="a0" bandwidth="$aBw" codecs="$aCodecs">
-                <BaseURL>$aUrl</BaseURL>
-                <SegmentBase indexRange="$aIdx"><Initialization range="$aInit"/></SegmentBase>
-              </Representation>
-            </AdaptationSet>
-            """.trimIndent()
-        } else {
-            ""
+    /**
+     * Kumpulkan URL utama & backup_url[], lalu prioritaskan mirror Akamai
+     * (akamaized.net) yang paling toleran terhadap header di ExoPlayer/OkHttp.
+     */
+    private fun bestStreamUrl(obj: JSONObject): String? {
+        val candidates = mutableListOf<String>()
+        obj.str("url")?.takeIf { it.startsWith("http", true) }?.let(candidates::add)
+        obj.optJSONArray("backup_url")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val u = arr.optString(i).trim()
+                if (u.startsWith("http", true)) candidates.add(u)
+            }
         }
-
-        val mpd = """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT${durSec}S" minBufferTime="PT2S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011">
-              <Period>
-                <AdaptationSet contentType="video" mimeType="$vMime" segmentAlignment="true">
-                  <Representation id="v0" bandwidth="$vBw" codecs="$vCodecs" width="$vWidth" height="$vHeight">
-                    <BaseURL>$vUrl</BaseURL>
-                    <SegmentBase indexRange="$vIdx"><Initialization range="$vInit"/></SegmentBase>
-                  </Representation>
-                </AdaptationSet>
-                $audioBlock
-              </Period>
-            </MPD>
-        """.trimIndent()
-        val encoded = Base64.encodeToString(mpd.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-        return "data:application/dash+xml;base64,$encoded"
+        if (candidates.isEmpty()) return null
+        return candidates.firstOrNull { it.contains("akamaized.net", true) }
+            ?: candidates.first()
     }
 
     override suspend fun loadLinks(
@@ -458,57 +416,71 @@ class BilibiliTV : MainAPI() {
 
         val playurl = root.optJSONObject("data")?.optJSONObject("playurl")
             ?: throw ErrorLoadingException("Data stream $name kosong.")
-        val durationMs = playurl.optLong("duration", 0L)
         val audios = playurl.optJSONArray("audio_resource") ?: JSONArray()
-        var bestAudio: JSONObject? = null
+        var bestAudioUrl: String? = null
         var bestAudioBw = -1
         for (i in 0 until audios.length()) {
             val a = audios.optJSONObject(i) ?: continue
-            if (!a.optString("url").startsWith("http")) continue
+            val aUrl = bestStreamUrl(a) ?: continue
             val bw = a.optInt("bandwidth", 0)
             if (bw > bestAudioBw) {
                 bestAudioBw = bw
-                bestAudio = a
+                bestAudioUrl = aUrl
             }
         }
 
-        val videos = playurl.optJSONArray("video") ?: JSONArray()
-        val seenQuality = mutableSetOf<String>()
-        var emitted = false
         val linkHeaders = mapOf(
             "User-Agent" to (BilibiliAuth.sessionUserAgent(CommonActivity.activity) ?: defaultUa),
             "Referer" to referer,
             "Origin" to mainUrl,
             "Accept" to "*/*"
         )
+        val audioFiles = bestAudioUrl?.let { aUrl ->
+            listOf(newAudioFile(aUrl) { this.headers = linkHeaders })
+        } ?: emptyList()
+
+        data class VideoCandidate(
+            val qn: Int,
+            val codecId: Int,
+            val label: String,
+            val url: String
+        )
+        val videos = playurl.optJSONArray("video") ?: JSONArray()
+        val seenQuality = mutableSetOf<String>()
+        val candidates = mutableListOf<VideoCandidate>()
         for (i in 0 until videos.length()) {
             val entry = videos.optJSONObject(i) ?: continue
             val vr = entry.optJSONObject("video_resource") ?: continue
-            val vUrl = vr.optString("url").trim()
-            if (!vUrl.startsWith("http")) continue
+            val vUrl = bestStreamUrl(vr) ?: continue
             val codecId = vr.optInt("codec_id", 7)
             val qn = vr.optInt("quality", 32)
             val label = entry.optJSONObject("stream_info")?.str("desc_words") ?: "${qn}Q"
-            val dedupKey = "$qn-$codecId"
-            if (!seenQuality.add(dedupKey)) continue
-            val codecTag = if (codecId == 12) "HEVC" else "AVC"
-            val mpdDataUri = buildDashMpd(durationMs, vr, bestAudio)
+            if (!seenQuality.add("$qn-$codecId")) continue
+            candidates.add(VideoCandidate(qn, codecId, label, vUrl))
+        }
+        // Urutkan resolusi tertinggi dulu dan prioritaskan AVC (codec 7) di atas HEVC (codec 12).
+        candidates.sortWith(compareByDescending<VideoCandidate> { it.qn }.thenBy { it.codecId })
+
+        var emitted = false
+        for (c in candidates) {
+            val codecTag = if (c.codecId == 12) "HEVC" else "AVC"
             callback(
                 newExtractorLink(
                     "Bstation",
-                    "Bstation $label ($codecTag)",
-                    mpdDataUri,
-                    type = ExtractorLinkType.DASH
+                    "Bstation ${c.label} ($codecTag)",
+                    c.url,
+                    type = ExtractorLinkType.VIDEO
                 ) {
-                    this.quality = qualityOf(qn)
+                    this.quality = qualityOf(c.qn)
                     this.referer = referer
                     this.headers = linkHeaders
+                    this.audioTracks = audioFiles
                 }
             )
             emitted = true
         }
         if (!emitted) {
-            throw ErrorLoadingException("Tidak ada stream tersedia untuk episode ini (coba login akun Bstation di pengaturan ⚙).")
+            throw ErrorLoadingException("Tidak ada stream tersedia untuk episode/video ini (coba login akun Bstation di pengaturan ⚙).")
         }
         return true
     }
