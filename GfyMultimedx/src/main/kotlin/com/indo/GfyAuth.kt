@@ -2,21 +2,28 @@ package com.indo
 
 import android.app.AlertDialog
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import android.webkit.CookieManager
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import java.io.ByteArrayInputStream
 import org.jsoup.Jsoup
 import java.net.HttpURLConnection
 import java.net.URL
@@ -298,59 +305,86 @@ object GfyAuth {
             .show()
     }
 
-    private fun showAccountWebView(context: Context) {
-        val webView = WebView(context).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            webViewClient = WebViewClient()
-            isFocusable = true
-            isFocusableInTouchMode = true
-        }
-        val cm = CookieManager.getInstance()
-        cm.setAcceptCookie(true)
-        cm.setAcceptThirdPartyCookies(webView, true)
-        sessionCookieMap(context).forEach { (k, v) ->
-            cm.setCookie(MAIN_URL, "$k=$v; Path=/")
-        }
-        cm.flush()
-        val desiredHeight = (context.resources.displayMetrics.heightPixels * 0.62f).toInt()
-        val container = FrameLayout(context).apply {
-            addView(
-                webView,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    desiredHeight
-                )
-            )
-        }
-        val dialog = AlertDialog.Builder(context)
-            .setTitle("Akun GfyMultimedx")
-            .setView(container)
-            .setNegativeButton("Tutup", null)
-            .create()
-        dialog.setOnDismissListener { webView.destroy() }
-        dialog.show()
-        dialog.window?.let { win ->
-            win.clearFlags(
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
-            )
-            @Suppress("DEPRECATION")
-            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        }
-        webView.loadUrl(ACCOUNT_URL)
+    private fun isAllowedNavHost(uri: Uri?): Boolean {
+        val scheme = uri?.scheme?.lowercase().orEmpty()
+        if (scheme != "http" && scheme != "https") return false
+        val host = uri?.host?.lowercase().orEmpty()
+        return host == "gfymultimedx.online" ||
+            host.endsWith(".gfymultimedx.online") ||
+            host == "challenges.cloudflare.com" ||
+            host.endsWith(".cloudflare.com") ||
+            host.startsWith("accounts.google.") ||
+            host.endsWith(".google.com") ||
+            host.endsWith(".gstatic.com")
     }
 
-    /**
-     * Login di WebView situs asli: pengguna menyelesaikan login
-     * langsung di halaman situs, lalu cookie sesi dari WebView
-     * disimpan untuk plugin.
-     */
-    fun showWebLogin(context: Context, onDone: (String) -> Unit) {
-        val webView = WebView(context).apply {
+    private fun isBlockedAdHost(uri: Uri?): Boolean {
+        val host = uri?.host?.lowercase().orEmpty()
+        return host == "quge5.com" || host.endsWith(".quge5.com")
+    }
+
+    private fun createConfiguredWebView(context: Context): WebView =
+        WebView(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            webViewClient = WebViewClient()
+            settings.javaScriptCanOpenWindowsAutomatically = false
+            settings.setSupportMultipleWindows(true)
+            settings.builtInZoomControls = true
+            settings.displayZoomControls = false
+            // Hapus penanda "; wv" agar login web standar berjalan normal.
+            settings.userAgentString = settings.userAgentString
+                ?.replace("; wv", "")
+                ?.replace(Regex("""Version/\d+\.\d+\s*"""), "")
+                ?.trim()
+                ?: settings.userAgentString
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): WebResourceResponse? {
+                    if (isBlockedAdHost(request?.url)) {
+                        return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+                    }
+                    return super.shouldInterceptRequest(view, request)
+                }
+
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean {
+                    val uri = request?.url
+                    if (!isAllowedNavHost(uri)) {
+                        return true
+                    }
+                    return false
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                    val uri = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    if (!isAllowedNavHost(uri)) {
+                        return true
+                    }
+                    return false
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    runCatching { CookieManager.getInstance().flush() }
+                }
+            }
+
+            // Blokir popup / popunder iklan agar tidak mengalihkan WebView.
+            webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: Message?
+                ): Boolean = false
+            }
+
             isFocusable = true
             isFocusableInTouchMode = true
             setOnTouchListener { v, event ->
@@ -362,27 +396,60 @@ object GfyAuth {
                 false
             }
         }
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
-        // Beri tinggi eksplisit agar input tetap nyaman terlihat saat keyboard muncul.
-        val desiredHeight = (context.resources.displayMetrics.heightPixels * 0.62f).toInt()
-        val container = FrameLayout(context).apply {
+    private fun buildWebContainer(
+        context: Context,
+        webView: WebView,
+        homeUrl: String,
+        homeLabel: String
+    ): LinearLayout {
+        val navBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            val backBtn = Button(context).apply {
+                text = "←"
+                setOnClickListener { if (webView.canGoBack()) webView.goBack() }
+            }
+            val fwdBtn = Button(context).apply {
+                text = "→"
+                setOnClickListener { if (webView.canGoForward()) webView.goForward() }
+            }
+            val reloadBtn = Button(context).apply {
+                text = "↻"
+                setOnClickListener { webView.reload() }
+            }
+            val homeBtn = Button(context).apply {
+                text = homeLabel
+                setOnClickListener { webView.loadUrl(homeUrl) }
+            }
+            addView(backBtn, lp)
+            addView(fwdBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(reloadBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(homeBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f))
+        }
+        val desiredHeight = (context.resources.displayMetrics.heightPixels * 0.58f).toInt()
+        val webFrame = FrameLayout(context).apply {
             addView(
                 webView,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    desiredHeight
-                )
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, desiredHeight)
             )
         }
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(navBar)
+            addView(webFrame)
+        }
+    }
 
-        val dialog = AlertDialog.Builder(context)
-            .setTitle("Login GfyMultimedx di halaman situs")
-            .setView(container)
-            .setPositiveButton("Sudah login, simpan sesi", null)
-            .setNegativeButton("Batal", null)
-            .create()
+    private fun attachDialogWebViewFixes(dialog: AlertDialog, webView: WebView) {
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP && webView.canGoBack()) {
+                webView.goBack()
+                true
+            } else {
+                false
+            }
+        }
         dialog.setOnDismissListener { webView.destroy() }
         dialog.show()
         // AlertDialog tanpa EditText bawaan menandai window dengan FLAG_NOT_FOCUSABLE /
@@ -396,42 +463,146 @@ object GfyAuth {
             win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
         webView.requestFocus(View.FOCUS_DOWN)
-        // Cookie laravel-session juga ada untuk pengunjung anonim,
-        // jadi verifikasi dulu halaman benar-benar sudah masuk
-        // (bukan halaman masuk, ada penanda keluar/akun) sebelum
-        // sesi disimpan; belum masuk = dialog tetap terbuka.
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
-            val cookies = CookieManager.getInstance().getCookie(MAIN_URL)
-            val url = webView.url.orEmpty()
-            if (cookies.isNullOrBlank() || !cookies.contains("laravel-session") ||
-                url.contains("/akun/masuk")
-            ) {
+    }
+
+    private fun showAccountWebView(context: Context) {
+        val webView = createConfiguredWebView(context)
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(webView, true)
+        sessionCookieMap(context).forEach { (k, v) ->
+            cm.setCookie(MAIN_URL, "$k=$v; Path=/")
+        }
+        cm.flush()
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("Akun GfyMultimedx")
+            .setView(buildWebContainer(context, webView, ACCOUNT_URL, "Profil"))
+            .setNegativeButton("Tutup", null)
+            .create()
+        attachDialogWebViewFixes(dialog, webView)
+        webView.loadUrl(ACCOUNT_URL)
+    }
+
+    /**
+     * Verifikasi langsung ke /akun/profil memakai cookie WebView:
+     * bila belum login situs me-redirect ke /akun/masuk; bila sudah login
+     * halaman tetap di /akun/profil (HTTP 200). Lebih akurat daripada innerText
+     * karena menu mobile sering tersembunyi di dalam drawer.
+     */
+    private fun verifySessionWithServer(
+        cookie: String,
+        ua: String,
+        onResult: (Boolean?) -> Unit
+    ) {
+        val handler = Handler(Looper.getMainLooper())
+        Thread {
+            val status: Boolean? = try {
+                val conn = (URL(ACCOUNT_URL).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    instanceFollowRedirects = true
+                    connectTimeout = 10_000
+                    readTimeout = 10_000
+                    setRequestProperty("Cookie", cookie)
+                    setRequestProperty("User-Agent", ua)
+                    setRequestProperty("Referer", "$MAIN_URL/")
+                    setRequestProperty("Accept", "text/html,application/xhtml+xml")
+                }
+                val code = conn.responseCode
+                val finalUrl = conn.url?.toString().orEmpty()
+                conn.disconnect()
+                when {
+                    finalUrl.contains("/akun/masuk", ignoreCase = true) || code in 401..403 -> false
+                    code in 200..299 -> true
+                    else -> null
+                }
+            } catch (_: Exception) {
+                null
+            }
+            handler.post { onResult(status) }
+        }.start()
+    }
+
+    /**
+     * Login di WebView situs asli: pengguna menyelesaikan login
+     * langsung di halaman situs, lalu cookie sesi dari WebView
+     * disimpan untuk plugin.
+     */
+    fun showWebLogin(context: Context, onDone: (String) -> Unit) {
+        val webView = createConfiguredWebView(context)
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("Login GfyMultimedx")
+            .setView(buildWebContainer(context, webView, "$MAIN_URL/akun/masuk", "Masuk"))
+            .setPositiveButton("Sudah login, simpan sesi", null)
+            .setNegativeButton("Batal", null)
+            .create()
+        attachDialogWebViewFixes(dialog, webView)
+
+        val saveBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        saveBtn?.setOnClickListener {
+            val cm = CookieManager.getInstance()
+            runCatching { cm.flush() }
+            val merged = LinkedHashMap<String, String>()
+            listOf(MAIN_URL, ACCOUNT_URL).forEach { u ->
+                parseCookies(runCatching { cm.getCookie(u).orEmpty() }.getOrDefault("")).forEach { (k, v) ->
+                    if (v.isNotBlank()) merged[k] = v
+                }
+            }
+            val cookies = cookieString(merged)
+            val ua = webView.settings.userAgentString.orEmpty()
+            if (cookies.isBlank() || !merged.containsKey("laravel-session")) {
                 Toast.makeText(
                     context,
-                    "Belum terdeteksi masuk. Selesaikan login di halaman situs dulu.",
+                    "Belum ada cookie sesi dari situs. Selesaikan login di halaman situs dulu.",
                     Toast.LENGTH_LONG
                 ).show()
                 return@setOnClickListener
             }
-            webView.evaluateJavascript(
-                "(function(){var t=document.body?document.body.innerText:'';" +
-                    "return /keluar|logout|profil|akun saya/i.test(t);})()"
-            ) { result ->
-                if (result == "true") {
-                    val editor = prefs(context).edit()
-                        .putString(KEY_SESSION, cookies)
-                        .putString(KEY_SESSION_UA, webView.settings.userAgentString ?: "")
-                        .putLong(KEY_SAVED_AT, System.currentTimeMillis())
-                    LEGACY_KEYS.forEach { editor.remove(it) }
-                    editor.apply()
-                    dialog.dismiss()
-                    onDone("Sesi login dari halaman situs tersimpan. Detail dan putar sekarang terbuka.")
-                } else {
-                    Toast.makeText(
+
+            fun saveAndClose() {
+                val editor = prefs(context).edit()
+                    .putString(KEY_SESSION, cookies)
+                    .putString(KEY_SESSION_UA, ua)
+                    .putLong(KEY_SAVED_AT, System.currentTimeMillis())
+                LEGACY_KEYS.forEach { editor.remove(it) }
+                editor.apply()
+                runCatching { cm.flush() }
+                dialog.dismiss()
+                onDone("Sesi login dari halaman situs tersimpan. Detail dan putar sekarang terbuka.")
+            }
+
+            saveBtn.isEnabled = false
+            saveBtn.text = "Memeriksa..."
+            verifySessionWithServer(cookies, ua) { ok ->
+                saveBtn.isEnabled = true
+                saveBtn.text = "Sudah login, simpan sesi"
+                when (ok) {
+                    true -> saveAndClose()
+                    false -> Toast.makeText(
                         context,
-                        "Belum terdeteksi masuk. Selesaikan login sampai halaman akun/beranda terbuka.",
+                        "Server menyatakan belum login (masih diarahkan ke /akun/masuk). Selesaikan login dulu lalu coba simpan lagi.",
                         Toast.LENGTH_LONG
                     ).show()
+                    null -> {
+                        // Fallback bila koneksi verifikasi gagal: cek selektor DOM/textContent (bukan innerText).
+                        webView.evaluateJavascript(
+                            "(function(){var hasLink=!!document.querySelector('a[href*=\"/akun/profil\"],a[href*=\"/akun/keluar\"],form[action*=\"keluar\"],form[action*=\"logout\"]');" +
+                                "var t=document.body?document.body.textContent:'';" +
+                                "return hasLink||/keluar|logout|profil/i.test(t);})()"
+                        ) { result ->
+                            if (result == "true") {
+                                saveAndClose()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "Gagal memastikan sesi (koneksi bermasalah). Coba tekan tombol lagi.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    }
                 }
             }
         }
