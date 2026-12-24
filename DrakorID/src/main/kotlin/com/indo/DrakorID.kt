@@ -17,13 +17,13 @@ import org.jsoup.nodes.Element
 import java.net.URI
 import java.net.URLEncoder
 
-// DrakorID (drakorid.cam) — drama Korea, China, dan film Asia subtitle Indonesia.
+// DrakorID Biru (drakorid.cam) — drama Korea, China, dan film Asia subtitle Indonesia.
 // Kartu menggunakan template article.bs (tema Themesia/AnimeStream).
 // Halaman episode menyediakan dropdown <select class="mirror"> berisi iframe base64
 // (terutama drakorid.store berbasis Abyss/HydraX dan mirror embedorigin.cc).
 class DrakorID : MainAPI() {
     override var mainUrl = "https://drakorid.cam"
-    override var name = "Drakor ID cam"
+    override var name = "DrakorID Biru"
     override val hasMainPage = true
     override var lang = "id"
     override val hasDownloadSupport = true
@@ -65,7 +65,7 @@ class DrakorID : MainAPI() {
         }.getOrNull()
         if (solved != null && !isChallengeHtml(solved.text)) return solved.document
         throw ErrorLoadingException(
-            "DrakorID tidak menjawab stabil" + (lastError?.message?.let { ": $it" } ?: "")
+            "$name tidak menjawab stabil" + (lastError?.message?.let { ": $it" } ?: "")
         )
     }
 
@@ -92,7 +92,7 @@ class DrakorID : MainAPI() {
         val doc = fetchDoc(pageUrl(request.data, page))
         val items = doc.select("article.bs").mapNotNull { toSearchResponse(it) }.distinctBy { it.url }
         if (items.isEmpty() && page <= 1) {
-            throw ErrorLoadingException("Katalog DrakorID kosong dari server. Coba lagi sebentar lagi.")
+            throw ErrorLoadingException("Katalog $name kosong dari server. Coba lagi sebentar lagi.")
         }
         return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
     }
@@ -295,7 +295,7 @@ class DrakorID : MainAPI() {
 
         val uniqueEmbeds = embeds.filterNot { it.contains("youtube.com") || it.contains("youtu.be") }.distinct()
         if (uniqueEmbeds.isEmpty()) {
-            throw ErrorLoadingException("Tidak ada pemutar di halaman DrakorID ini.")
+            throw ErrorLoadingException("Tidak ada pemutar di halaman $name ini.")
         }
 
         var foundAny = false
@@ -329,7 +329,7 @@ class DrakorID : MainAPI() {
             }
         }
         if (!foundAny) {
-            throw ErrorLoadingException("Tautan putar DrakorID gagal diambil dari pemutar.")
+            throw ErrorLoadingException("Tautan putar $name gagal diambil dari pemutar.")
         }
         return true
     }

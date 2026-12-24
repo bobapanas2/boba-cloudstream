@@ -18,11 +18,11 @@ import org.jsoup.nodes.Element
 import java.net.URI
 import java.net.URLEncoder
 
-// Drakor ID (indo.drakor-id.top, tema Muvipro WordPress).
+// DrakorID Hijau (indo.drakor-id.top, tema Muvipro WordPress).
 // Server pemutar tersedia lewat tab ?player=1/2/3 (byseqekaho, vidmoly, my3cloud/DoodStream).
 class DrakorIDTop : MainAPI() {
     override var mainUrl = "https://indo.drakor-id.top"
-    override var name = "DrakorID Top"
+    override var name = "DrakorID Hijau"
     override val hasMainPage = true
     override var lang = "id"
     override val hasDownloadSupport = true

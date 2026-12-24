@@ -17,9 +17,9 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 // BioskopKeren (bioskopkeren.top, tema WordPress kebioskop).
-// Pemutar memakai puterin.biz / putarin.biz yang mengenkripsi config
+// Pemutar memakai puterin.biz / putarin.biz / putarin.xyz yang mengenkripsi config
 // JSON (window.__PX) dengan AES-256-GCM; kunci sekali-pakai diambil
-// dari /api/pk?n=<nonce>.
+// dari /api/pk?n=<nonce>. URL "file" bisa relatif (/api/hls?t=...).
 class BioskopKeren : MainAPI() {
     override var mainUrl = "https://bioskopkeren.top"
     override var name = "BioskopKeren"
@@ -113,7 +113,8 @@ class BioskopKeren : MainAPI() {
             ?.let { fixUrlNull(it) }
         val year = yearOf(rawTitle)
         val badge = el.selectFirst(".bk-lencana")?.text()?.trim().orEmpty()
-        val isSeries = badge.contains("EP", true) || badge.contains("S1", true) || badge.contains("S2", true)
+        val isSeries = badge.contains("EP", true) ||
+            Regex("""\bS\d+\b""", RegexOption.IGNORE_CASE).containsMatchIn(badge)
         return if (isSeries) {
             newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
                 this.posterUrl = poster
@@ -148,18 +149,21 @@ class BioskopKeren : MainAPI() {
         val epLinks = doc.select(".bk-eps-baris a.bk-eps-btn")
             .mapNotNull { a ->
                 val href = fixUrlNull(a.attr("href")) ?: return@mapNotNull null
-                val epNum = Regex("""(\d+)""").find(a.text())?.groupValues?.getOrNull(1)?.toIntOrNull()
+                val seasonEp = Regex("""s(\d+)e(\d+)""", RegexOption.IGNORE_CASE).find(href)
+                val seasonNum = seasonEp?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
+                val epNum = seasonEp?.groupValues?.getOrNull(2)?.toIntOrNull()
+                    ?: Regex("""(\d+)""").find(a.text())?.groupValues?.getOrNull(1)?.toIntOrNull()
                     ?: Regex("""ep(?:isode)?[-/]?(\d+)""", RegexOption.IGNORE_CASE).find(href)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                href to epNum
+                Triple(href, seasonNum, epNum)
             }
             .distinctBy { it.first }
         val isSeries = epLinks.isNotEmpty()
 
         val response = if (isSeries) {
-            val episodes = epLinks.mapIndexed { idx, (href, epNum) ->
+            val episodes = epLinks.mapIndexed { idx, (href, seasonNum, epNum) ->
                 newEpisode(href) {
                     this.name = "Episode ${epNum ?: (idx + 1)}"
-                    this.season = 1
+                    this.season = seasonNum
                     this.episode = epNum ?: (idx + 1)
                 }
             }
@@ -211,30 +215,50 @@ class BioskopKeren : MainAPI() {
             found = true
             callback(link)
         }
+        val errors = mutableListOf<String>()
         for (embedUrl in unique) {
-            runCatching {
+            val res = runCatching {
                 if (embedUrl.contains("puterin.", true) || embedUrl.contains("putarin.", true)) {
-                    extractPutarin(embedUrl, data, counting)
+                    val ok = extractPutarin(embedUrl, data, subtitleCallback, counting)
+                    if (!ok) errors.add("${runCatching { URI(embedUrl).host }.getOrNull() ?: embedUrl}: gagal dekripsi")
                 } else {
                     loadExtractor(embedUrl, data, subtitleCallback, counting)
                 }
             }
+            res.exceptionOrNull()?.let { e ->
+                val host = runCatching { URI(embedUrl).host }.getOrNull() ?: embedUrl
+                errors.add("$host: ${e.message ?: e.javaClass.simpleName}")
+            }
         }
         if (!found) {
-            throw ErrorLoadingException("Tautan putar $name gagal didekripsi dari pemutar.")
+            val detail = errors.takeIf { it.isNotEmpty() }?.joinToString("; ")
+            throw ErrorLoadingException(
+                "Tautan putar $name gagal dimuat" + (detail?.let { " ($it)" } ?: ".")
+            )
         }
         return true
+    }
+
+    private fun resolveAgainst(baseUrl: String, origin: String, raw: String): String {
+        val clean = raw.replace("\\/", "/").trim()
+        if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) return clean
+        val scheme = runCatching { URI(origin).scheme }.getOrNull() ?: "https"
+        if (clean.startsWith("//")) return "$scheme:$clean"
+        return runCatching { URI(baseUrl).resolve(clean).toString() }.getOrElse {
+            if (clean.startsWith("/")) "$origin$clean" else "$origin/$clean"
+        }
     }
 
     private suspend fun extractPutarin(
         embedUrl: String,
         refererUrl: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val uri = URI(embedUrl)
         val origin = "${uri.scheme}://${uri.host}"
         val html = app.get(embedUrl, headers = headers + ("Referer" to refererUrl), timeout = 20L).text
-        val pxJsonStr = Regex("""window\.__PX\s*=\s*(\{.*?\});""", RegexOption.DOT_MATCHES_ALL)
+        val pxJsonStr = Regex("""window\.__PX\s*=\s*(\{.*?\})\s*;""", RegexOption.DOT_MATCHES_ALL)
             .find(html)?.groupValues?.getOrNull(1) ?: return false
         val px = JSONObject(pxJsonStr)
         val nonce = px.optString("n").ifBlank { return false }
@@ -244,26 +268,43 @@ class BioskopKeren : MainAPI() {
             headers = headers + mapOf("Referer" to embedUrl, "Origin" to origin),
             timeout = 15L
         ).text.trim()
-        if (keyHex.length < 64) return false
+        if (keyHex.length < 64 || keyHex.length % 2 != 0 || !Regex("^[0-9a-fA-F]+$").matches(keyHex)) {
+            return false
+        }
 
         val keyBytes = ByteArray(keyHex.length / 2) { i ->
             keyHex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
         }
         val raw = Base64.decode(encB64, Base64.DEFAULT)
-        if (raw.size <= 12) return false
+        if (raw.size <= 28) return false
         val iv = raw.copyOfRange(0, 12)
         val ct = raw.copyOfRange(12, raw.size)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
         val player = JSONObject(String(cipher.doFinal(ct), Charsets.UTF_8))
-        val fileUrl = player.optString("file").ifBlank { return false }
+        val rawFile = player.optString("file").ifBlank { return false }
+        val fileUrl = resolveAgainst(embedUrl, origin, rawFile)
+
+        player.optJSONArray("tracks")?.let { tracks ->
+            for (i in 0 until tracks.length()) {
+                val tr = tracks.optJSONObject(i) ?: continue
+                val trFile = tr.optString("file").ifBlank { continue }
+                val label = tr.optString("label").ifBlank { "Subtitle" }
+                subtitleCallback(newSubtitleFile(label, resolveAgainst(embedUrl, origin, trFile)))
+            }
+        }
+
         val reqHeaders = mapOf(
             "Referer" to "$origin/",
             "Origin" to origin,
             "User-Agent" to userAgent,
             "Accept" to "*/*"
         )
-        return if (fileUrl.contains(".m3u8", true) || player.optString("type").equals("hls", true)) {
+        return if (
+            fileUrl.contains(".m3u8", true) ||
+            fileUrl.contains("/api/hls", true) ||
+            player.optString("type").equals("hls", true)
+        ) {
             emitM3u8Safely(name, fileUrl, "$origin/", reqHeaders, callback)
             true
         } else {
@@ -288,7 +329,9 @@ class BioskopKeren : MainAPI() {
         val text = runCatching {
             app.get(url, headers = reqHeaders, timeout = 15L).text
         }.getOrNull().orEmpty()
-        if (text.contains("#EXT-X-MEDIA:TYPE=AUDIO", ignoreCase = true)) {
+        val isMaster = text.contains("#EXT-X-STREAM-INF", ignoreCase = true)
+        val hasSeparateAudio = text.contains("#EXT-X-MEDIA:TYPE=AUDIO", ignoreCase = true)
+        if (hasSeparateAudio || (text.contains("#EXTM3U", ignoreCase = true) && !isMaster)) {
             val maxRes = Regex("""RESOLUTION=\d+x(\d+)""").findAll(text)
                 .mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull() ?: 0
             val quality = when {
