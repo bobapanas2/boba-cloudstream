@@ -59,6 +59,7 @@
 | <img src=".github/assets/icons/DramaEncode.jpg" width="20" height="20"> DramaEncode | [dramaencode.autos](https://dramaencode.autos) | ✅ Stable |
 | <img src=".github/assets/icons/DramaIDNimegami.svg" width="20" height="20"> DramaID Nimegami | [dramaid.nimegami.id](https://dramaid.nimegami.id) | ✅ Stable |
 | <img src=".github/assets/icons/Dubbindo.png" width="20" height="20"> Dubbindo | [www.dubbindo.site](https://www.dubbindo.site) | ✅ Stable |
+| <img src=".github/assets/icons/DutaFilm.png" width="20" height="20"> DutaFilm | [dutafilm.in](https://dutafilm.in) | ✅ Stable |
 | <img src=".github/assets/icons/Dutamovie21.png" width="20" height="20"> Dutamovie21 | [dutamovie21.stream](https://dutamovie21.stream) | ✅ Stable |
 | <img src=".github/assets/icons/Filem21.png" width="20" height="20"> Filem21 | [tv14.filem21.net](https://tv14.filem21.net) | ✅ Stable |
 | <img src=".github/assets/icons/Filmapik.webp" width="20" height="20"> Filmapik | [filmapik.college](https://filmapik.college) | ✅ Stable |
