@@ -8,14 +8,18 @@ import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.json.JSONArray
 import org.json.JSONObject
+import org.jsoup.Jsoup
 import java.net.URLEncoder
 
 // Bstation / Bilibili.tv Indonesia (https://www.bilibili.tv/id).
 // Memakai REST API resmi api.bilibili.tv/intl/gateway/web/...
+// Mendukung konten OGV resmi (/id/play/<season_id>: anime, donghua, serial)
+// sekaligus video UGC (/id/video/<aid>: drakor, drachin, film, variety, dll.)
+// lewat /v2/search_v2.
 // Video DASH non-DRM (video/mp4 + audio/mp4) dirakit menjadi MPD inline (data URI)
 // lengkap dengan subtitle Bahasa Indonesia (.ass).
-// Mode tamu: hingga 480P. Login akun sendiri di pengaturan plugin (⚙) untuk kualitas
-// lebih tinggi sesuai hak akun pengguna.
+// Mode tamu: hingga 480P (beberapa UGC hingga 720P). Login akun sendiri di pengaturan
+// plugin (⚙) untuk kualitas lebih tinggi sesuai hak akun pengguna.
 class BilibiliTV : MainAPI() {
     override var mainUrl = "https://www.bilibili.tv"
     override var name = "Bstation (Bilibili.tv)"
@@ -23,7 +27,7 @@ class BilibiliTV : MainAPI() {
     override var lang = "id"
     override val hasDownloadSupport = true
     override val supportedTypes = setOf(
-        TvType.Anime, TvType.AsianDrama, TvType.TvSeries
+        TvType.Anime, TvType.AsianDrama, TvType.Movie, TvType.TvSeries, TvType.Others
     )
 
     private val apiUrl = "https://api.bilibili.tv/intl/gateway/web"
@@ -46,13 +50,17 @@ class BilibiliTV : MainAPI() {
     }
 
     override val mainPage = mainPageOf(
-        "timeline" to "Jadwal & Terbaru",
-        "search:dub indo" to "Dub Indonesia",
-        "search:action" to "Aksi",
-        "search:fantasy" to "Fantasi",
-        "search:romance" to "Romantis",
-        "search:adventure" to "Petualangan",
-        "search:cultivation" to "Donghua"
+        "timeline" to "Jadwal Anime & Terbaru",
+        "all:drama korea sub indo" to "Drama Korea",
+        "all:drama china sub indo" to "Drama China",
+        "all:film full movie sub indo" to "Film & Movie",
+        "all:variety show sub indo" to "Variety & Acara",
+        "all:donghua sub indo" to "Donghua",
+        "search:dub indo" to "Anime Dub Indonesia",
+        "search:action" to "Anime Aksi",
+        "search:fantasy" to "Anime Fantasi",
+        "search:romance" to "Anime Romantis",
+        "search:adventure" to "Anime Petualangan"
     )
 
     private fun JSONObject.str(key: String): String? =
@@ -68,64 +76,143 @@ class BilibiliTV : MainAPI() {
         }
     }
 
-    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val data = request.data
-        return if (data == "timeline") {
-            if (page > 1) return newHomePageResponse(request.name, emptyList(), hasNext = false)
-            val res = app.get(
-                "$apiUrl/v2/ogv/timeline?s_locale=id_ID&platform=web",
-                headers = apiHeaders(),
-                timeout = 20L
-            )
-            if (res.code != 200) throw ErrorLoadingException("$name timeline error (HTTP ${res.code}).")
-            val days = JSONObject(res.text).optJSONObject("data")?.optJSONArray("items") ?: JSONArray()
-            val items = mutableListOf<SearchResponse>()
-            for (i in 0 until days.length()) {
-                val cards = days.optJSONObject(i)?.optJSONArray("cards") ?: continue
-                for (j in 0 until cards.length()) {
-                    cards.optJSONObject(j)?.let { toSearchResponse(it) }?.let { items.add(it) }
+    private fun toUgcSearchResponse(obj: JSONObject): SearchResponse? {
+        val aid = obj.str("aid") ?: return null
+        val title = obj.str("title") ?: return null
+        val cover = obj.str("cover")
+        val url = "$mainUrl/id/video/$aid"
+        return newMovieSearchResponse(title, url, TvType.Others) {
+            this.posterUrl = cover
+        }
+    }
+
+    private fun parseSearchV2Modules(dataObj: JSONObject): List<SearchResponse> {
+        val items = mutableListOf<SearchResponse>()
+        val modules = dataObj.optJSONArray("modules") ?: JSONArray()
+        for (i in 0 until modules.length()) {
+            val mod = modules.optJSONObject(i) ?: continue
+            val modType = mod.optString("type").lowercase()
+            val arr = mod.optJSONArray("items") ?: continue
+            for (j in 0 until arr.length()) {
+                val it = arr.optJSONObject(j) ?: continue
+                when (modType) {
+                    "ogv" -> toSearchResponse(it)?.let(items::add)
+                    "ogv_subject" -> {
+                        val seasons = it.optJSONArray("seasons") ?: continue
+                        for (k in 0 until seasons.length()) {
+                            seasons.optJSONObject(k)?.let(::toSearchResponse)?.let(items::add)
+                        }
+                    }
+                    "ugc" -> toUgcSearchResponse(it)?.let(items::add)
+                    else -> {
+                        when {
+                            !it.str("season_id").isNullOrBlank() -> toSearchResponse(it)?.let(items::add)
+                            !it.str("aid").isNullOrBlank() -> toUgcSearchResponse(it)?.let(items::add)
+                        }
+                    }
                 }
             }
-            newHomePageResponse(request.name, items.distinctBy { it.url }, hasNext = false)
-        } else {
-            val kw = data.removePrefix("search:").trim()
-            val encoded = URLEncoder.encode(kw, "UTF-8")
-            val res = app.get(
-                "$apiUrl/v2/search_v2/anime?s_locale=id_ID&platform=web&keyword=$encoded&pn=$page&ps=20",
-                headers = apiHeaders(),
-                timeout = 20L
-            )
-            if (res.code != 200) return newHomePageResponse(request.name, emptyList(), hasNext = false)
-            val dataObj = JSONObject(res.text).optJSONObject("data") ?: return newHomePageResponse(request.name, emptyList(), hasNext = false)
-            val arr = dataObj.optJSONArray("items") ?: JSONArray()
-            val hasNext = dataObj.optBoolean("has_next", false)
-            val items = mutableListOf<SearchResponse>()
-            for (i in 0 until arr.length()) {
-                arr.optJSONObject(i)?.let { toSearchResponse(it) }?.let { items.add(it) }
+        }
+        return items.distinctBy { it.url }
+    }
+
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        val data = request.data
+        return when {
+            data == "timeline" -> {
+                if (page > 1) return newHomePageResponse(request.name, emptyList(), hasNext = false)
+                val res = app.get(
+                    "$apiUrl/v2/ogv/timeline?s_locale=id_ID&platform=web",
+                    headers = apiHeaders(),
+                    timeout = 20L
+                )
+                if (res.code != 200) throw ErrorLoadingException("$name timeline error (HTTP ${res.code}).")
+                val days = JSONObject(res.text).optJSONObject("data")?.optJSONArray("items") ?: JSONArray()
+                val items = mutableListOf<SearchResponse>()
+                for (i in 0 until days.length()) {
+                    val cards = days.optJSONObject(i)?.optJSONArray("cards") ?: continue
+                    for (j in 0 until cards.length()) {
+                        cards.optJSONObject(j)?.let { toSearchResponse(it) }?.let { items.add(it) }
+                    }
+                }
+                newHomePageResponse(request.name, items.distinctBy { it.url }, hasNext = false)
             }
-            newHomePageResponse(request.name, items.distinctBy { it.url }, hasNext = hasNext)
+            data.startsWith("all:") -> {
+                val kw = data.removePrefix("all:").trim()
+                val encoded = URLEncoder.encode(kw, "UTF-8")
+                val res = app.get(
+                    "$apiUrl/v2/search_v2?s_locale=id_ID&platform=web&keyword=$encoded&pn=$page&ps=20",
+                    headers = apiHeaders(),
+                    timeout = 20L
+                )
+                if (res.code != 200) return newHomePageResponse(request.name, emptyList(), hasNext = false)
+                val dataObj = JSONObject(res.text).optJSONObject("data")
+                    ?: return newHomePageResponse(request.name, emptyList(), hasNext = false)
+                val items = parseSearchV2Modules(dataObj)
+                val hasNext = dataObj.optBoolean("has_next", false) && items.isNotEmpty()
+                newHomePageResponse(request.name, items, hasNext = hasNext)
+            }
+            else -> {
+                val kw = data.removePrefix("search:").trim()
+                val encoded = URLEncoder.encode(kw, "UTF-8")
+                val res = app.get(
+                    "$apiUrl/v2/search_v2/anime?s_locale=id_ID&platform=web&keyword=$encoded&pn=$page&ps=20",
+                    headers = apiHeaders(),
+                    timeout = 20L
+                )
+                if (res.code != 200) return newHomePageResponse(request.name, emptyList(), hasNext = false)
+                val dataObj = JSONObject(res.text).optJSONObject("data")
+                    ?: return newHomePageResponse(request.name, emptyList(), hasNext = false)
+                val arr = dataObj.optJSONArray("items") ?: JSONArray()
+                val hasNext = dataObj.optBoolean("has_next", false)
+                val items = mutableListOf<SearchResponse>()
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { toSearchResponse(it) }?.let { items.add(it) }
+                }
+                newHomePageResponse(request.name, items.distinctBy { it.url }, hasNext = hasNext)
+            }
         }
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         val q = URLEncoder.encode(query.trim(), "UTF-8")
         val res = app.get(
-            "$apiUrl/v2/search_v2/anime?s_locale=id_ID&platform=web&keyword=$q&pn=1&ps=20",
+            "$apiUrl/v2/search_v2?s_locale=id_ID&platform=web&keyword=$q&pn=1&ps=20",
             headers = apiHeaders(),
             timeout = 20L
         )
         if (res.code != 200) return emptyList()
-        val arr = JSONObject(res.text).optJSONObject("data")?.optJSONArray("items") ?: JSONArray()
-        val items = mutableListOf<SearchResponse>()
-        for (i in 0 until arr.length()) {
-            arr.optJSONObject(i)?.let { toSearchResponse(it) }?.let { items.add(it) }
-        }
-        return items.distinctBy { it.url }
+        val dataObj = JSONObject(res.text).optJSONObject("data") ?: return emptyList()
+        return parseSearchV2Modules(dataObj)
     }
 
     override suspend fun load(url: String): LoadResponse {
+        val ugcAid = Regex("""/video/(\d+)""").find(url)?.groupValues?.getOrNull(1)
+        if (ugcAid != null) {
+            val pageUrl = "$mainUrl/id/video/$ugcAid"
+            val html = runCatching {
+                app.get(pageUrl, headers = apiHeaders(pageUrl) - "Accept", timeout = 20L).text
+            }.getOrNull().orEmpty()
+            val doc = Jsoup.parse(html)
+            val rawTitle = doc.selectFirst("meta[property='og:title']")?.attr("content")?.trim()
+                ?.ifBlank { null }
+                ?: doc.title().trim().ifBlank { null }
+                ?: "Video $ugcAid"
+            val title = rawTitle
+                .replace(Regex("""\s*[|\-–]\s*(?:bilibili|Bstation)\s*$""", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .ifBlank { "Video $ugcAid" }
+            val cover = doc.selectFirst("meta[property='og:image']")?.attr("content")?.trim()?.ifBlank { null }
+            val desc = doc.selectFirst("meta[property='og:description']")?.attr("content")?.trim()?.ifBlank { null }
+            val payload = JSONObject().put("aid", ugcAid).toString()
+            return newMovieLoadResponse(title, pageUrl, TvType.Others, payload) {
+                this.posterUrl = cover
+                this.plot = desc
+            }
+        }
+
         val seasonId = Regex("""/play/(\d+)""").find(url)?.groupValues?.getOrNull(1)
-            ?: throw ErrorLoadingException("ID season $name tidak ditemukan.")
+            ?: throw ErrorLoadingException("ID konten $name tidak ditemukan.")
         val referer = "$mainUrl/id/play/$seasonId"
 
         val infoRes = app.get(
@@ -273,35 +360,45 @@ class BilibiliTV : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val meta = JSONObject(data)
+        val aid = meta.optString("aid")
         val seasonId = meta.optString("season_id")
         val epId = meta.optString("episode_id")
-        if (epId.isBlank()) throw ErrorLoadingException("ID episode $name kosong.")
-        val referer = "$mainUrl/id/play/$seasonId/$epId"
+        val isUgc = aid.isNotBlank() && epId.isBlank()
+        if (!isUgc && epId.isBlank()) throw ErrorLoadingException("ID episode/video $name kosong.")
+        val referer = if (isUgc) "$mainUrl/id/video/$aid" else "$mainUrl/id/play/$seasonId/$epId"
         val hdr = apiHeaders(referer)
 
         // Ambil subtitle resmi (.ass, termasuk Bahasa Indonesia)
         runCatching {
-            val subRes = app.get(
-                "$apiUrl/v2/subtitle?s_locale=id_ID&platform=web&episode_id=$epId",
-                headers = hdr,
-                timeout = 15L
-            )
+            val subQuery = if (isUgc) {
+                "$apiUrl/v2/subtitle?s_locale=id_ID&platform=web&aid=$aid"
+            } else {
+                "$apiUrl/v2/subtitle?s_locale=id_ID&platform=web&episode_id=$epId"
+            }
+            val subRes = app.get(subQuery, headers = hdr, timeout = 15L)
             if (subRes.code == 200) {
-                val subs = JSONObject(subRes.text).optJSONObject("data")?.optJSONArray("subtitles") ?: JSONArray()
-                for (i in 0 until subs.length()) {
-                    val s = subs.optJSONObject(i) ?: continue
-                    val sUrl = s.str("url") ?: continue
-                    val lang = s.str("lang") ?: s.str("lang_key") ?: "Subtitle"
-                    subtitleCallback(newSubtitleFile(lang, sUrl))
+                val subData = JSONObject(subRes.text).optJSONObject("data")
+                val arrays = listOfNotNull(
+                    subData?.optJSONArray("subtitles"),
+                    subData?.optJSONArray("video_subtitle")
+                )
+                for (subs in arrays) {
+                    for (i in 0 until subs.length()) {
+                        val s = subs.optJSONObject(i) ?: continue
+                        val sUrl = s.str("url") ?: continue
+                        val lang = s.str("lang") ?: s.str("lang_key") ?: "Subtitle"
+                        subtitleCallback(newSubtitleFile(lang, sUrl))
+                    }
                 }
             }
         }
 
-        val playRes = app.get(
-            "$apiUrl/playurl?s_locale=id_ID&platform=web&ep_id=$epId&qn=112&type=0&device=wap&tf=0",
-            headers = hdr,
-            timeout = 20L
-        )
+        val playQuery = if (isUgc) {
+            "$apiUrl/playurl?s_locale=id_ID&platform=web&aid=$aid&qn=112&type=0&device=wap&tf=0&spm_id=bstar-web.ugc-video-detail.0.0&from_spm_id=bstar-web.homepage.0.0"
+        } else {
+            "$apiUrl/playurl?s_locale=id_ID&platform=web&ep_id=$epId&qn=112&type=0&device=wap&tf=0"
+        }
+        val playRes = app.get(playQuery, headers = hdr, timeout = 20L)
         if (playRes.code != 200) throw ErrorLoadingException("Gagal memuat stream $name (HTTP ${playRes.code}).")
         val root = JSONObject(playRes.text)
         val code = root.optInt("code", -1)
