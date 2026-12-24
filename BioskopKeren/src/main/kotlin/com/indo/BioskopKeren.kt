@@ -54,18 +54,22 @@ class BioskopKeren : MainAPI() {
     }
 
     override val mainPage = mainPageOf(
+        "" to "Beranda",
         "film-terbaru/" to "Film Terbaru",
         "series/" to "Serial & Drama",
         "rating-tertinggi/" to "Rating Tertinggi",
         "genre/aksi/" to "Aksi",
         "genre/drama/" to "Drama",
         "genre/komedi/" to "Komedi",
-        "genre/horor/" to "Horor",
-        "genre/thriller/" to "Thriller",
-        "genre/romantis/" to "Romantis",
+        "genre/kengerian/" to "Horor",
+        "genre/cerita-seru/" to "Thriller",
+        "genre/cerita-fiksi/" to "Sci-Fi",
+        "genre/fantasi/" to "Fantasi",
+        "genre/animasi/" to "Animasi",
+        "genre/kejahatan/" to "Kejahatan",
+        "genre/keluarga/" to "Keluarga",
         "genre/petualangan/" to "Petualangan",
-        "genre/fiksi-ilmiah/" to "Sci-Fi",
-        "genre/fantasi/" to "Fantasi"
+        "genre/dokumenter/" to "Dokumenter"
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
@@ -96,7 +100,7 @@ class BioskopKeren : MainAPI() {
     private fun toSearchResponse(el: org.jsoup.nodes.Element): SearchResponse? {
         val a = el.selectFirst("a.bk-kartu-tautan, a[href]") ?: return null
         val href = fixUrlNull(a.attr("href")) ?: return null
-        if (!href.startsWith(mainUrl)) return null
+        if (!href.contains("bioskopkeren", ignoreCase = true)) return null
         val rawTitle = a.attr("title").trim().ifBlank { null }
             ?: el.selectFirst("img")?.attr("alt")?.trim()?.ifBlank { null }
             ?: el.text().trim().ifBlank { null }

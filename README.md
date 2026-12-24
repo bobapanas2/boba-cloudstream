@@ -59,7 +59,7 @@
 | <img src=".github/assets/icons/DramaEncode.jpg" width="20" height="20"> DramaEncode | [dramaencode.autos](https://dramaencode.autos) | ✅ Stable |
 | <img src=".github/assets/icons/DramaIDNimegami.svg" width="20" height="20"> DramaID Nimegami | [dramaid.nimegami.id](https://dramaid.nimegami.id) | ✅ Stable |
 | <img src=".github/assets/icons/Dubbindo.png" width="20" height="20"> Dubbindo | [www.dubbindo.site](https://www.dubbindo.site) | ✅ Stable |
-| <img src=".github/assets/icons/Dutamovie21.png" width="20" height="20"> Dutamovie21 | [arringtonaccuracy.com](https://arringtonaccuracy.com) | ✅ Stable |
+| <img src=".github/assets/icons/Dutamovie21.png" width="20" height="20"> Dutamovie21 | [dutamovie21.stream](https://dutamovie21.stream) | ✅ Stable |
 | <img src=".github/assets/icons/Filem21.png" width="20" height="20"> Filem21 | [tv14.filem21.net](https://tv14.filem21.net) | ✅ Stable |
 | <img src=".github/assets/icons/Filmapik.webp" width="20" height="20"> Filmapik | [filmapik.college](https://filmapik.college) | ✅ Stable |
 | <img src=".github/assets/icons/Ganteng21.png" width="20" height="20"> Ganteng21 | [ganteng21.org](https://ganteng21.org) | ✅ Stable |
@@ -71,7 +71,7 @@
 | <img src=".github/assets/icons/kawanfilm.png" width="20" height="20"> KawanFilm | [web.kawanfilm21.co](https://web.kawanfilm21.co) | ✅ Stable |
 | <img src=".github/assets/icons/KissAsian.png" width="20" height="20"> KissAsian | [kissasians.pro](https://kissasians.pro) | ✅ Stable |
 | <img src="https://kisskh.do/assets/icons/icon-192x192.png" width="20" height="20"> KissKH | [kisskh.do](https://kisskh.do) | ✅ Stable |
-| <img src=".github/assets/icons/KlikXXi.png" width="20" height="20"> KlikXXi | [klikxxi.pro](https://klikxxi.pro) | ✅ Stable |
+| <img src=".github/assets/icons/KlikXXi.png" width="20" height="20"> KlikXXi | [klikxxi.stream](https://klikxxi.stream) | ✅ Stable |
 | <img src=".github/assets/icons/KlikXXiApp.png" width="20" height="20"> KlikXXi App | [klikxxi.app](https://klikxxi.app) | ✅ Stable |
 | <img src=".github/assets/icons/Kuramanime.png" width="20" height="20"> Kuramanime | [v21.kuramanime.bet](https://v21.kuramanime.bet) | ✅ Stable |
 | <img src=".github/assets/icons/Kuronime.png" width="20" height="20"> Kuronime | [kuronime.sbs](https://kuronime.sbs) | ✅ Stable |
@@ -88,8 +88,8 @@
 | <img src=".github/assets/icons/Otakudesu.png" width="20" height="20"> Otakudesu | [otakudesu.blog](https://otakudesu.blog) | ✅ Stable |
 | <img src=".github/assets/icons/PencuriMovie.ico" width="20" height="20"> PencuriMovie | [pencurimovie.cfd](https://pencurimovie.cfd) | ✅ Stable |
 | <img src=".github/assets/icons/PusatFilm.png" width="20" height="20"> PusatFilm | [new3.pusatfilm21info.com](https://new3.pusatfilm21info.com) | ✅ Stable |
-| <img src=".github/assets/icons/PusatMovie21.png" width="20" height="20"> PusatMovie21 | [pusatmovie21.cc](https://pusatmovie21.cc) | ✅ Stable |
-| <img src=".github/assets/icons/Rebahin.png" width="20" height="20"> Rebahin | [rebahin21.cv](https://rebahin21.cv) | ✅ Stable |
+| <img src=".github/assets/icons/PusatMovie21.png" width="20" height="20"> PusatMovie21 | [pusatmovie21.icu](https://pusatmovie21.icu) | ✅ Stable |
+| <img src=".github/assets/icons/Rebahin.png" width="20" height="20"> Rebahin | [rebahin21.stream](https://rebahin21.stream) | ✅ Stable |
 | <img src=".github/assets/icons/SarangFilm21.png" width="20" height="20"> SarangFilm21 | [sarangfilm.global](https://sarangfilm.global) | ✅ Stable |
 | <img src=".github/assets/icons/Savefilm21.png" width="20" height="20"> Savefilm21 | [new13.savefilm21info.com](https://new13.savefilm21info.com) | ✅ Stable |
 | <img src=".github/assets/icons/Sokuja.png" width="20" height="20"> Sokuja | [x6.sokuja.uk](https://x6.sokuja.uk) | ✅ Stable |

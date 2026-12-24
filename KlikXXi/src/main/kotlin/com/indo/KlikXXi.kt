@@ -18,12 +18,12 @@ import org.jsoup.nodes.Element
 import java.net.URI
 import java.net.URLEncoder
 
-// KlikXXi (klikxxi.pro, tema Muvipro WordPress).
+// KlikXXi (klikxxi.stream, tema Muvipro WordPress).
 // Katalog situs ditampilkan apa adanya tanpa penyaringan.
 // Pemutar dimuat lewat AJAX tema (action=muvipro_player_content, tab p1..p5:
 // morencius packed HLS, Abyss/HydraX, dan mirror lain).
 class KlikXXi : MainAPI() {
-    override var mainUrl = "https://klikxxi.pro"
+    override var mainUrl = "https://klikxxi.stream"
     override var name = "KlikXXi"
     override val hasMainPage = true
     override var lang = "id"

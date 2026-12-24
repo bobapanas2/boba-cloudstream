@@ -605,12 +605,7 @@ object TmdbHelper {
             val item = results.optJSONObject(i) ?: continue
             val names = listOfNotNull(item.str("name"), item.str("original_name"))
             if (names.none { normalize(it) == wanted }) continue
-            if (originHint != null) {
-                val countries = item.optJSONArray("origin_country")
-                val ok = countries != null && (0 until countries.length())
-                    .any { countries.optString(it) == originHint }
-                if (!ok) continue
-            }
+            if (!originMatch(item.optJSONArray("origin_country"), originHint)) continue
             exact.add(item)
         }
         val matches = mutableListOf<JSONObject>()
@@ -670,11 +665,7 @@ object TmdbHelper {
         }
         if (exact.isEmpty()) return null
         // Negara asal bertentangan dengan petunjuk situs = judul lain.
-        val filtered = if (originHint == null) exact else exact.filter { item ->
-            val countries = item.optJSONArray("origin_country")
-            countries == null || countries.length() == 0 ||
-                (0 until countries.length()).any { countries.optString(it) == originHint }
-        }
+        val filtered = exact.filter { item -> originMatch(item.optJSONArray("origin_country"), originHint) }
         if (filtered.isEmpty()) return null
         exact.clear(); exact.addAll(filtered)
         if (year == null) return if (exact.size == 1) exact[0] else null
@@ -696,13 +687,26 @@ object TmdbHelper {
         return null
     }
 
+    private fun originMatch(countries: JSONArray?, originHint: String?): Boolean {
+        if (originHint == null) return true
+        if (countries == null || countries.length() == 0) return true
+        val accepted = when (originHint) {
+            "CN" -> setOf("CN", "TW", "HK")
+            else -> setOf(originHint)
+        }
+        return (0 until countries.length()).any { countries.optString(it) in accepted }
+    }
+
     private fun cleanTitle(title: String): String = title
         .replace("&#038;", "&").replace("&amp;", "&")
         .replace("&#8217;", "'").replace("&#8216;", "'")
         .replace("&#039;", "'").replace("&apos;", "'")
         .replace("&#8211;", "-").replace("&#8212;", "-")
         .replace("&quot;", "\"")
-        .replace(Regex("""(?i)^(?:nonton|download|streaming|watch)\s+(?:film|movie|series|drama)?\s*"""), "")
+        .replace(Regex("""&#(\d+);""")) { m ->
+            m.groupValues[1].toIntOrNull()?.takeIf { it in 32..126 }?.toChar()?.toString() ?: m.value
+        }
+        .replace(Regex("""(?i)^(?:nonton|download|streaming|watch)\s+(?:film|movie|series|drama|anime|donghua)?\s*"""), "")
         .replace(Regex("""(?i)\s+(?:full\s+movie|full\s+episode|episode\s+\d+.*|ep\s*\d+.*)$"""), "")
         .replace(Regex("""(?i)\s+(?:720p|1080p|480p|360p|4k|uhd|hdr|remux|proper|repack)\b.*$"""), "")
         .replace(Regex("""(?i)\s*[-|:]\s*(?:subtitle|sub)\s+indonesia.*$"""), "")
@@ -710,7 +714,9 @@ object TmdbHelper {
         .replace(Regex("""(?i)\bs\d{1,2}\s*e\d{1,3}\b.*$"""), "")
         .replace(Regex("""(?i)\s*[-:(]?\bs0*\d{1,2}\b\)?\s*$"""), "")
         .replace(Regex("""\s*\(\d{4}\).*$"""), "")
+        .replace(Regex("""\s*\((?:tv|ona|ova|bd|dub(?:bing)?(?:\s*indo)?|sub\s*indo)\)\s*$""", RegexOption.IGNORE_CASE), "")
         .replace(Regex("""(?i)\s+(?:subtitle|sub)\s+indonesia.*$"""), "")
+        .replace(Regex("""(?i)\s+(?:sub\s+indo|dub\s+indo|bahasa\s+indonesia|tamat|completed|ongoing|batch|bd)\s*$"""), "")
         .replace(Regex("""(?i)\s+(?:bluray|web-?dl|webrip|hdrip|dvdrip|hdtv)\b.*$"""), "")
         .replace(Regex("""(?i)^movie\s+"""), "")
         .trim()

@@ -18,10 +18,10 @@ import org.jsoup.nodes.Element
 import java.net.URI
 import java.net.URLEncoder
 
-// Dutamovie21 (arringtonaccuracy.com, tema Muvipro WordPress).
+// Dutamovie21 (dutamovie21.stream, tema Muvipro WordPress).
 // Server utama memakai Abyss/HydraX (player.abyssplayer.com).
 class Dutamovie21 : MainAPI() {
-    override var mainUrl = "https://arringtonaccuracy.com"
+    override var mainUrl = "https://dutamovie21.stream"
     override var name = "Dutamovie21"
     override val hasMainPage = true
     override var lang = "id"
@@ -129,7 +129,7 @@ class Dutamovie21 : MainAPI() {
     private fun toSearchResponse(element: Element): SearchResponse? {
         val linkEl = element.selectFirst("h2.entry-title a, .entry-title a, .content-thumbnail a") ?: return null
         val href = fixUrlNull(linkEl.attr("href")) ?: return null
-        if (!href.startsWith(mainUrl)) return null
+        if (!href.contains("dutamovie21", ignoreCase = true)) return null
         val titleEl = element.selectFirst(".entry-title a")
         val textTitle = titleEl?.text()?.trim()?.ifBlank { null }
         val rawTitle = if (textTitle != null && (textTitle.endsWith("…") || textTitle.endsWith("..."))) {

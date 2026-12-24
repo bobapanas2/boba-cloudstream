@@ -101,9 +101,26 @@ class LayarAsia : MainAPI() {
             explicit ?: Regex("""https://(server-\d+\.layar\.asia)""").findAll(html)
                 .map { it.groupValues[1] }
                 .groupingBy { it }.eachCount()
-                .maxByOrNull { it.value }?.key
+                .let { counts ->
+                    val savedH = hostOf(LayarAsiaVerify.savedHost(com.lagradost.cloudstream3.CommonActivity.activity).orEmpty())
+                    val top = counts.maxByOrNull { it.value }
+                    // Bila hitungan host di portal seri/hampir seri (mis. 11 vs 10),
+                    // pertahankan host tempat cookie verifikasi tersimpan agar tidak rusak.
+                    if (top != null && savedH.isNotBlank() && counts[savedH] != null &&
+                        (top.value - (counts[savedH] ?: 0)) <= 2
+                    ) {
+                        savedH
+                    } else {
+                        top?.key
+                    }
+                }
         }.getOrNull()
-        val url = if (found.isNullOrBlank()) mainUrl else "https://$found"
+        val savedFallback = LayarAsiaVerify.savedHost(com.lagradost.cloudstream3.CommonActivity.activity)
+        val url = when {
+            !found.isNullOrBlank() -> "https://$found"
+            !savedFallback.isNullOrBlank() -> savedFallback
+            else -> mainUrl
+        }
         resolvedMainUrl = url
         mainUrl = url
         return url
@@ -132,27 +149,38 @@ class LayarAsia : MainAPI() {
         }
         val activity = com.lagradost.cloudstream3.CommonActivity.activity
 
+        var manualChallenged = false
         suspend fun tryManual(): Pair<Int, String>? {
             // cf_clearance terikat host penerbitnya: cookie host lama
             // (sebelum rotasi) jangan dipakai ke host aktif.
             val manual = LayarAsiaVerify.saved(activity)?.takeIf {
                 hostOf(LayarAsiaVerify.savedHost(activity).orEmpty()) == hostOf(base)
             } ?: return null
-            val res = runCatching {
-                app.get(
-                    target,
-                    headers = reqHeaders + mapOf(
-                        "Cookie" to manual.first,
-                        "User-Agent" to manual.second
-                    ),
-                    timeout = 12L
-                )
-            }.getOrNull() ?: return null
-            if (isChallenge(res.text)) return null
-            // Rolling refresh: cookie baru dari respons sukses
-            // digabung ke simpanan agar verifikasi awet.
-            LayarAsiaVerify.refreshFromCookies(activity, res.cookies, base)
-            return res.code to res.text
+            // Ulangi sekali bila timeout jaringan sesaat agar cookie sehat tidak langsung ditinggalkan.
+            repeat(2) { attempt ->
+                val res = runCatching {
+                    app.get(
+                        target,
+                        headers = reqHeaders + mapOf(
+                            "Cookie" to manual.first,
+                            "User-Agent" to manual.second
+                        ),
+                        timeout = if (attempt == 0) 12L else 18L
+                    )
+                }.getOrNull()
+                if (res != null) {
+                    if (isChallenge(res.text)) {
+                        manualChallenged = true
+                        return null
+                    }
+                    // Rolling refresh aman: tidak pernah menghapus cf_clearance.
+                    if (res.code in 200..399) {
+                        LayarAsiaVerify.refreshFromCookies(activity, res.cookies, base)
+                    }
+                    return res.code to res.text
+                }
+            }
+            return null
         }
 
         // 1) Cookie verifikasi manual (jalur terbukti v11), UA persis.
@@ -167,10 +195,8 @@ class LayarAsia : MainAPI() {
             return plain.code to plain.text
         }
 
-        // 3) Pulihkan diam-diam lewat killer, sekali saja dan
-        //    diserialkan: enam WebView killer paralel saling
-        //    menggantung. Seksi yang menunggu mencoba cookie
-        //    hasil panen killer lebih dulu sebelum ikut antre.
+        // 3) Pulihkan diam-diam lewat killer, sekali saja dan diserialkan.
+        //    Jangan timpa cookie manual yang sudah ada kecuali memang ditolak challenge Cloudflare.
         val recovered = killerMutex.withLock {
             tryManual()?.let { return@withLock it }
             val res = runCatching {
@@ -179,9 +205,11 @@ class LayarAsia : MainAPI() {
                 )
             }.getOrNull()
             if (res != null && !isChallenge(res.text)) {
-                // Panen cookie WebView killer ke simpanan manual
-                // agar seksi/request berikutnya tidak perlu killer lagi.
-                LayarAsiaVerify.harvestWebViewCookies(activity, base)
+                LayarAsiaVerify.harvestWebViewCookies(
+                    activity,
+                    base,
+                    overwriteExisting = manualChallenged || !hadManual
+                )
                 LayarAsiaVerify.refreshFromCookies(activity, res.cookies, base)
                 res.code to res.text
             } else {

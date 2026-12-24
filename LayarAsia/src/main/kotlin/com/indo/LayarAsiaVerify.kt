@@ -60,24 +60,25 @@ object LayarAsiaVerify {
      * SharedPreferences aplikasi: tidak terhapus saat plugin
      * diperbarui dan tidak dihapus saat request gagal sesaat.
      */
-    fun save(context: Context?, cookies: String, ua: String, host: String) {
+    fun save(context: Context?, cookies: String, ua: String, host: String, preserveTime: Boolean = false) {
         if (context == null || cookies.isBlank() || ua.isBlank()) return
         try {
-            prefs(context).edit()
+            val editor = prefs(context).edit()
                 .putString(KEY_COOKIE, cookies)
                 .putString(KEY_UA, ua)
-                .putLong(KEY_TIME, System.currentTimeMillis())
                 .putString(KEY_HOST, host)
-                .apply()
+            if (!preserveTime || prefs(context).getLong(KEY_TIME, 0L) <= 0L) {
+                editor.putLong(KEY_TIME, System.currentTimeMillis())
+            }
+            editor.apply()
         } catch (_: Exception) {
         }
     }
 
     /**
-     * Rolling refresh: gabung cookie respons sukses ke
-     * simpanan (per nama cookie), UA dan host dipertahankan.
-     * cf_clearance yang diperbarui Cloudflare ikut tersimpan
-     * sehingga verifikasi awet selama IP+UA tidak berubah.
+     * Rolling refresh aman: jangan pernah menghapus cf_clearance saat
+     * server mengirim Set-Cookie kosong, dan pertahankan waktu verifikasi
+     * kecuali nilai cf_clearance benar-benar diperbarui Cloudflare.
      */
     fun refreshFromCookies(
         context: Context?,
@@ -92,28 +93,32 @@ object LayarAsiaVerify {
             val name = pair.substringBefore("=").trim()
             if (name.isNotBlank() && pair.contains("=")) merged[name] = pair.trim()
         }
+        val oldCf = merged["cf_clearance"]
         var changed = false
+        var cfRotated = false
         for ((name, value) in cookies) {
-            if (name.isBlank()) continue
-            if (value.isBlank()) {
-                if (merged.remove(name) != null) changed = true
-            } else if (merged[name] != "$name=$value") {
-                merged[name] = "$name=$value"
+            if (name.isBlank() || value.isBlank()) continue
+            if (name == "cf_clearance" && value.length < 20) continue
+            val newPair = "$name=$value"
+            if (merged[name] != newPair) {
+                merged[name] = newPair
                 changed = true
+                if (name == "cf_clearance" && oldCf != newPair) cfRotated = true
             }
         }
         if (changed && merged.containsKey("cf_clearance")) {
-            save(context, merged.values.joinToString("; "), current.second, host)
+            save(context, merged.values.joinToString("; "), current.second, host, preserveTime = !cfRotated)
         }
     }
 
     /**
-     * Panen cookie WebView (sesudah killer berhasil) ke simpanan
-     * manual dengan UA WebView bawaan perangkat.
+     * Panen cookie WebView (sesudah killer berhasil) hanya bila
+     * belum ada cookie manual atau cookie lama memang sudah ditolak.
      */
-    fun harvestWebViewCookies(context: Context?, host: String) {
+    fun harvestWebViewCookies(context: Context?, host: String, overwriteExisting: Boolean = false) {
         if (context == null) return
         try {
+            if (!overwriteExisting && saved(context) != null) return
             val cookies = CookieManager.getInstance().getCookie(host)
             if (!cookies.isNullOrBlank() && cookies.contains("cf_clearance")) {
                 save(context, cookies, WebSettings.getDefaultUserAgent(context), host)

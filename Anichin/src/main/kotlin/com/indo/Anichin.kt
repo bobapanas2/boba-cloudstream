@@ -8,6 +8,7 @@ import com.lagradost.cloudstream3.utils.M3u8Helper
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import org.json.JSONObject
 import org.jsoup.nodes.Element
 import java.net.URI
 import java.net.URLEncoder
@@ -259,6 +260,162 @@ class Anichin : MainAPI() {
         return true
     }
 
+    private suspend fun extractOkRu(
+        embedUrl: String,
+        refererUrl: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val html = app.get(
+            embedUrl,
+            headers = mapOf("User-Agent" to userAgent, "Referer" to refererUrl),
+            timeout = 20L
+        ).text
+        val rawOpt = Regex("""data-options=["']([^"']+)["']""").find(html)?.groupValues?.getOrNull(1)
+            ?: return false
+        val decoded = rawOpt
+            .replace("&quot;", "\"")
+            .replace("&amp;", "&")
+            .replace("&#34;", "\"")
+            .replace("&#39;", "'")
+        val metaStr = JSONObject(decoded).optJSONObject("flashvars")?.optString("metadata")
+            ?.takeIf { it.isNotBlank() && it != "null" } ?: return false
+        val meta = JSONObject(metaStr)
+        val okHeaders = mapOf(
+            "User-Agent" to userAgent,
+            "Referer" to "https://ok.ru/",
+            "Accept" to "*/*"
+        )
+        var emitted = false
+        val hlsUrl = meta.optString("hlsManifestUrl").trim()
+        if (hlsUrl.startsWith("http")) {
+            val parsed = runCatching {
+                M3u8Helper.generateM3u8("OK.ru", hlsUrl, "https://ok.ru/", headers = okHeaders)
+            }.getOrDefault(emptyList())
+            if (parsed.isNotEmpty()) {
+                parsed.forEach { callback(it) }
+                emitted = true
+            } else {
+                callback(
+                    newExtractorLink("OK.ru", "OK.ru HLS", hlsUrl, type = ExtractorLinkType.M3U8) {
+                        this.quality = Qualities.Unknown.value
+                        this.referer = "https://ok.ru/"
+                        this.headers = okHeaders
+                    }
+                )
+                emitted = true
+            }
+        }
+        val videos = meta.optJSONArray("videos")
+        if (videos != null) {
+            for (i in 0 until videos.length()) {
+                val v = videos.optJSONObject(i) ?: continue
+                val vUrl = v.optString("url").trim()
+                if (!vUrl.startsWith("http")) continue
+                val vName = v.optString("name").lowercase()
+                val q = when {
+                    vName.contains("full") || vName.contains("1080") -> Qualities.P1080.value
+                    vName.contains("hd") || vName.contains("720") -> Qualities.P720.value
+                    vName.contains("sd") || vName.contains("480") -> Qualities.P480.value
+                    vName.contains("low") || vName.contains("360") -> Qualities.P360.value
+                    vName.contains("lowest") || vName.contains("240") -> Qualities.P240.value
+                    else -> Qualities.Unknown.value
+                }
+                callback(
+                    newExtractorLink("OK.ru", "OK.ru ${vName.uppercase()}", vUrl, type = ExtractorLinkType.VIDEO) {
+                        this.quality = q
+                        this.referer = "https://ok.ru/"
+                        this.headers = okHeaders
+                    }
+                )
+                emitted = true
+            }
+        }
+        return emitted
+    }
+
+    private suspend fun extractDailymotion(
+        embedUrl: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val dmId = Regex("""(?:video/|player/[^?]+\.html\?video=|dai\.ly/)([a-zA-Z0-9]+)""")
+            .find(embedUrl)?.groupValues?.getOrNull(1) ?: return false
+        val metaText = app.get(
+            "https://www.dailymotion.com/player/metadata/video/$dmId",
+            headers = mapOf(
+                "User-Agent" to userAgent,
+                "Referer" to "https://geo.dailymotion.com/"
+            ),
+            timeout = 20L
+        ).text
+        val m3u8Url = Regex(""""type"\s*:\s*"application/x-mpegURL"\s*,\s*"url"\s*:\s*"([^"]+)"""")
+            .find(metaText)?.groupValues?.getOrNull(1)?.replace("\\/", "/")
+            ?: Regex(""""url"\s*:\s*"([^"]+\.m3u8[^"]*)"""")
+                .find(metaText)?.groupValues?.getOrNull(1)?.replace("\\/", "/")
+            ?: return false
+        val dmHeaders = mapOf(
+            "User-Agent" to userAgent,
+            "Referer" to "https://www.dailymotion.com/",
+            "Accept" to "*/*"
+        )
+        val parsed = runCatching {
+            M3u8Helper.generateM3u8("Dailymotion", m3u8Url, "https://www.dailymotion.com/", headers = dmHeaders)
+        }.getOrDefault(emptyList())
+        if (parsed.isNotEmpty()) {
+            parsed.forEach { callback(it) }
+            return true
+        }
+        callback(
+            newExtractorLink("Dailymotion", "Dailymotion", m3u8Url, type = ExtractorLinkType.M3U8) {
+                this.quality = Qualities.Unknown.value
+                this.referer = "https://www.dailymotion.com/"
+                this.headers = dmHeaders
+            }
+        )
+        return true
+    }
+
+    private suspend fun extractRumble(
+        embedUrl: String,
+        refererUrl: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val rid = Regex("""/embed/([a-zA-Z0-9]+)""").find(embedUrl)?.groupValues?.getOrNull(1)
+            ?: return false
+        val text = app.get(
+            "https://rumble.com/embedJS/u3/?request=video&ver=2&v=$rid",
+            headers = mapOf("User-Agent" to userAgent, "Referer" to refererUrl),
+            timeout = 20L
+        ).text
+        val uaObj = JSONObject(text).optJSONObject("ua") ?: return false
+        var emitted = false
+        val rHeaders = mapOf("User-Agent" to userAgent, "Referer" to "https://rumble.com/", "Accept" to "*/*")
+        for (fmt in listOf("hls", "mp4")) {
+            val fObj = uaObj.optJSONObject(fmt) ?: continue
+            val keys = fObj.keys()
+            while (keys.hasNext()) {
+                val resKey = keys.next()
+                val vUrl = fObj.optJSONObject(resKey)?.optString("url")?.trim().orEmpty()
+                if (!vUrl.startsWith("http")) continue
+                val isHls = fmt == "hls" || vUrl.contains(".m3u8", true)
+                val q = resKey.toIntOrNull() ?: Qualities.Unknown.value
+                callback(
+                    newExtractorLink(
+                        "Rumble",
+                        "Rumble ${resKey}p",
+                        vUrl,
+                        type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                    ) {
+                        this.quality = q
+                        this.referer = "https://rumble.com/"
+                        this.headers = rHeaders
+                    }
+                )
+                emitted = true
+            }
+        }
+        return emitted
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -294,6 +451,7 @@ class Anichin : MainAPI() {
 
         var found = false
         val seen = mutableSetOf<String>()
+        val failedHosts = mutableListOf<String>()
         val counting: (ExtractorLink) -> Unit = { link ->
             if (seen.add(link.url)) {
                 found = true
@@ -301,16 +459,35 @@ class Anichin : MainAPI() {
             }
         }
         for (embed in embeds) {
+            val before = seen.size
             runCatching {
-                val before = seen.size
-                loadExtractor(embed, data, subtitleCallback, counting)
-                if (seen.size == before && (embed.contains("morencius") || embed.contains("earnvid") || embed.contains("embed"))) {
+                when {
+                    embed.contains("ok.ru/videoembed", true) ->
+                        extractOkRu(embed, data, counting)
+                    embed.contains("dailymotion.com", true) || embed.contains("dai.ly", true) ->
+                        extractDailymotion(embed, counting)
+                    embed.contains("rumble.com/embed", true) ->
+                        extractRumble(embed, data, counting)
+                    embed.contains("morencius", true) || embed.contains("earnvid", true) ->
+                        extractPackedMedia(embed, data, counting)
+                    else -> Unit
+                }
+                if (seen.size == before) {
+                    loadExtractor(embed, data, subtitleCallback, counting)
+                }
+                if (seen.size == before && embed.contains("embed", true)) {
                     extractPackedMedia(embed, data, counting)
                 }
             }
+            if (seen.size == before) {
+                val h = runCatching { URI(embed).host }.getOrNull() ?: embed
+                failedHosts.add(h)
+            }
         }
         if (!found) {
-            throw ErrorLoadingException("Gagal mengekstrak video dari server $name (${embeds.size} mirror).")
+            throw ErrorLoadingException(
+                "Gagal mengekstrak video dari $name. Host gagal: ${failedHosts.distinct().joinToString(", ")}"
+            )
         }
         return true
     }

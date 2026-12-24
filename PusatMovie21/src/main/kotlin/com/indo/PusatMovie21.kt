@@ -18,12 +18,12 @@ import org.jsoup.nodes.Element
 import java.net.URI
 import java.net.URLEncoder
 
-// PusatMovie21 (pusatmovie21.cc, tema Muvipro WordPress).
+// PusatMovie21 (pusatmovie21.icu, tema Muvipro WordPress).
 // Katalog situs ditampilkan apa adanya tanpa penyaringan.
 // Pemutar dimuat lewat AJAX tema (action=muvipro_player_content, tab p1..p5:
 // morencius packed HLS, Abyss/HydraX, dan mirror lain).
 class PusatMovie21 : MainAPI() {
-    override var mainUrl = "https://pusatmovie21.cc"
+    override var mainUrl = "https://pusatmovie21.icu"
     override var name = "PusatMovie21"
     override val hasMainPage = true
     override var lang = "id"
@@ -136,7 +136,7 @@ class PusatMovie21 : MainAPI() {
     private fun toSearchResponse(element: Element): SearchResponse? {
         val linkEl = element.selectFirst("h2.entry-title a, .entry-title a, .content-thumbnail a") ?: return null
         val href = fixUrlNull(linkEl.attr("href")) ?: return null
-        if (!href.startsWith(mainUrl)) return null
+        if (!href.contains("pusatmovie21", ignoreCase = true)) return null
         val titleEl = element.selectFirst(".entry-title a")
         val textTitle = titleEl?.text()?.trim()?.ifBlank { null }
         val rawTitle = if (textTitle != null && (textTitle.endsWith("…") || textTitle.endsWith("..."))) {
