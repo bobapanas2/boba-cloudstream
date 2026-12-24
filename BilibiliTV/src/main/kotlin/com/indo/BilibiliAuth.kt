@@ -2,11 +2,15 @@ package com.indo
 
 import android.app.AlertDialog
 import android.content.Context
+import android.net.Uri
+import android.os.Message
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -22,14 +26,26 @@ import java.util.Locale
 /**
  * Login akun resmi Bstation / Bilibili.tv (https://www.bilibili.tv/id) di WebView.
  *
- * Pengguna menyelesaikan login sendiri di halaman resmi situs (termasuk email/Google/QR).
+ * Pengguna menyelesaikan login sendiri di halaman resmi situs (email/QR/dll.).
  * Password dan nilai mentah cookie tidak pernah disentuh, diekspor, atau ditampilkan;
  * hanya sesi lokal perangkat yang disimpan agar kualitas putar mengikuti hak akun sendiri
- * (tanpa login maksimal 480P, dengan login sesuai hak akun hingga 720P/1080P).
+ * (tanpa login maksimal 480P pada OGV; dengan login sesuai hak akun hingga 720P/1080P).
  */
 object BilibiliAuth {
     private const val MAIN_URL = "https://www.bilibili.tv/id"
     private const val ORIGIN_URL = "https://www.bilibili.tv"
+    private const val DESKTOP_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private val COOKIE_DOMAINS = listOf(
+        "https://www.bilibili.tv",
+        "https://www.bilibili.tv/id",
+        "https://bilibili.tv",
+        "https://api.bilibili.tv",
+        "https://passport.bilibili.tv"
+    )
+    private val AUTH_COOKIE_NAMES = setOf(
+        "sessdata", "dedeuserid", "bili_jct", "sid", "bstar_sid", "access_token", "bili_token"
+    )
     private const val PREFS = "nonton_indo_prefs"
     private const val KEY_COOKIE = "bilibilitv_session_cookie"
     private const val KEY_UA = "bilibilitv_session_ua"
@@ -63,12 +79,35 @@ object BilibiliAuth {
             0L
         }
 
-    private fun cookieCount(raw: String?): Int =
-        raw?.split(';')?.count { it.contains('=') && it.substringBefore('=').trim().isNotBlank() } ?: 0
+    private fun parseCookieMap(raw: String?): LinkedHashMap<String, String> {
+        val map = LinkedHashMap<String, String>()
+        raw?.split(';')?.forEach { part ->
+            val kv = part.trim().split('=', limit = 2)
+            if (kv.size == 2 && kv[0].isNotBlank()) {
+                map[kv[0].trim()] = kv[1].trim()
+            }
+        }
+        return map
+    }
 
-    private fun hasAuthCookie(raw: String?): Boolean {
-        if (raw.isNullOrBlank()) return false
-        return raw.contains("SESSDATA=") || raw.contains("bili_jct=") || raw.contains("DedeUserID=")
+    private fun cookieCount(raw: String?): Int = parseCookieMap(raw).size
+
+    private fun detectedAuthFlags(raw: String?): List<String> =
+        parseCookieMap(raw).keys
+            .filter { it.lowercase() in AUTH_COOKIE_NAMES }
+            .sorted()
+
+    private fun collectAllCookies(): String {
+        val cm = CookieManager.getInstance()
+        runCatching { cm.flush() }
+        val merged = LinkedHashMap<String, String>()
+        for (domain in COOKIE_DOMAINS) {
+            val raw = runCatching { cm.getCookie(domain).orEmpty() }.getOrDefault("")
+            parseCookieMap(raw).forEach { (k, v) ->
+                if (v.isNotBlank()) merged[k] = v
+            }
+        }
+        return merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     fun clearSession(context: Context?) {
@@ -80,11 +119,13 @@ object BilibiliAuth {
                 .remove(KEY_SAVED_AT)
                 .apply()
             val cm = CookieManager.getInstance()
-            val raw = cm.getCookie(ORIGIN_URL).orEmpty()
-            for (part in raw.split(';')) {
-                val name = part.substringBefore('=').trim()
-                if (name.isNotBlank()) {
-                    cm.setCookie(ORIGIN_URL, "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/")
+            for (domain in COOKIE_DOMAINS) {
+                val raw = runCatching { cm.getCookie(domain).orEmpty() }.getOrDefault("")
+                for (part in raw.split(';')) {
+                    val name = part.substringBefore('=').trim()
+                    if (name.isNotBlank()) {
+                        cm.setCookie(domain, "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/")
+                    }
                 }
             }
             cm.flush()
@@ -94,7 +135,7 @@ object BilibiliAuth {
 
     private fun statusText(context: Context): String {
         val raw = sessionCookie(context)
-            ?: return "Status: belum login (mode tamu: hingga 480P, subtitle Indonesia aktif)."
+            ?: return "Status: belum login (mode tamu: OGV hingga 480P, sebagian UGC hingga 720P, subtitle Indonesia aktif)."
         val count = cookieCount(raw)
         val at = savedAt(context)
         val whenText = if (at > 0L) {
@@ -103,7 +144,12 @@ object BilibiliAuth {
         } else {
             ""
         }
-        val authStatus = if (hasAuthCookie(raw)) "sesi akun terdeteksi" else "perlu login ulang"
+        val flags = detectedAuthFlags(raw)
+        val authStatus = if (flags.isNotEmpty()) {
+            "sesi akun terdeteksi (${flags.joinToString(", ")})"
+        } else {
+            "belum ada penanda akun — disarankan login ulang"
+        }
         return buildString {
             append("Status: tersimpan").append(whenText)
             append("\n• Jumlah cookie: ").append(count)
@@ -121,18 +167,22 @@ object BilibiliAuth {
         val status = TextView(context)
         val loginButton = Button(context).apply { text = "Login akun Bstation di WebView" }
         val openAccountButton = Button(context).apply { text = "Buka halaman Bstation" }
+        val checkButton = Button(context).apply { text = "Cek status sesi" }
         val logoutButton = Button(context).apply { text = "Keluar / hapus sesi" }
         val note = TextView(context).apply {
             setPadding(0, pad / 2, 0, 0)
-            text = "Tanpa login, video gratis bisa diputar hingga 480P lengkap subtitle Bahasa Indonesia. " +
-                "Untuk kualitas lebih tinggi (720P/1080P sesuai hak akunmu), tekan tombol login, " +
-                "masuk di halaman resmi Bstation, lalu tekan \"Sudah login, simpan sesi\"."
+            text = "WebView login memakai tampilan desktop Bstation agar tombol \"Masuk\" (email/QR) " +
+                "langsung terlihat dan tidak dialihkan ke aplikasi. " +
+                "Setelah selesai login, tekan \"Sudah login, simpan sesi\". " +
+                "Catatan: login Google kadang dibatasi oleh kebijakan keamanan Google di dalam WebView, " +
+                "gunakan email/sandi atau QR di halaman resmi Bstation."
         }
 
         fun refreshStatus(message: String? = null) {
             status.text = message ?: statusText(context)
             val vis = if (sessionCookie(context) != null) View.VISIBLE else View.GONE
             openAccountButton.visibility = vis
+            checkButton.visibility = vis
             logoutButton.visibility = vis
         }
 
@@ -145,6 +195,9 @@ object BilibiliAuth {
         openAccountButton.setOnClickListener {
             showAccountWebView(context)
         }
+        checkButton.setOnClickListener {
+            refreshStatus()
+        }
         logoutButton.setOnClickListener {
             clearSession(context)
             val message = "Sudah keluar. Sesi Bstation di perangkat ini dihapus."
@@ -155,6 +208,7 @@ object BilibiliAuth {
         layout.addView(status)
         layout.addView(loginButton)
         layout.addView(openAccountButton)
+        layout.addView(checkButton)
         layout.addView(logoutButton)
         layout.addView(note)
         refreshStatus()
@@ -166,11 +220,73 @@ object BilibiliAuth {
             .show()
     }
 
+    private fun isBlockedDeepLink(uri: Uri?): Boolean {
+        val scheme = uri?.scheme?.lowercase().orEmpty()
+        return scheme.isNotEmpty() && scheme != "http" && scheme != "https" && scheme != "about" && scheme != "data" && scheme != "blob"
+    }
+
     private fun prepareFocusableWebView(context: Context): WebView =
         WebView(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            webViewClient = WebViewClient()
+            settings.databaseEnabled = true
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = true
+            settings.builtInZoomControls = true
+            settings.displayZoomControls = false
+            settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.setSupportMultipleWindows(true)
+            // UA desktop bersih tanpa "; wv" agar Bstation menampilkan modal login web (email/QR)
+            // dan tidak memaksa redirect ke aplikasi Android.
+            settings.userAgentString = DESKTOP_UA
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    if (isBlockedDeepLink(request?.url)) return true
+                    return false
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                    val uri = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    if (isBlockedDeepLink(uri)) return true
+                    return false
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    runCatching { CookieManager.getInstance().flush() }
+                }
+            }
+
+            // Arahkan popup login / OAuth ke WebView yang sama agar tidak diam saja saat tombol diklik.
+            webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: Message?
+                ): Boolean {
+                    val mainWeb = view ?: return false
+                    val temp = WebView(context)
+                    temp.settings.javaScriptEnabled = true
+                    temp.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(v: WebView?, request: WebResourceRequest?): Boolean {
+                            val target = request?.url
+                            if (!isBlockedDeepLink(target) && target != null) {
+                                mainWeb.loadUrl(target.toString())
+                            }
+                            v?.destroy()
+                            return true
+                        }
+                    }
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                    transport.webView = temp
+                    resultMsg.sendToTarget()
+                    return true
+                }
+            }
+
             isFocusable = true
             isFocusableInTouchMode = true
             setOnTouchListener { v, event ->
@@ -242,34 +358,26 @@ object BilibiliAuth {
         applyKeyboardFix(dialog, webView)
 
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
-            val cm = CookieManager.getInstance()
-            val c1 = cm.getCookie(ORIGIN_URL).orEmpty()
-            val c2 = cm.getCookie("https://api.bilibili.tv").orEmpty()
-            val merged = LinkedHashMap<String, String>()
-            listOf(c1, c2).forEach { raw ->
-                raw.split(';').forEach { part ->
-                    val kv = part.trim().split('=', limit = 2)
-                    if (kv.size == 2 && kv[0].isNotBlank()) merged[kv[0].trim()] = kv[1].trim()
-                }
-            }
-            val cookieStr = merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
-            if (cookieStr.isBlank() || !hasAuthCookie(cookieStr)) {
+            val cookieStr = collectAllCookies()
+            val flags = detectedAuthFlags(cookieStr)
+            if (cookieStr.isBlank() || flags.isEmpty()) {
+                val count = cookieCount(cookieStr)
                 Toast.makeText(
                     context,
-                    "Belum terdeteksi login akun (SESSDATA/DedeUserID kosong). Selesaikan login dulu di halaman situs.",
+                    "Belum terdeteksi sesi login akun ($count cookie tamu). Tekan \"Masuk\" di pojok kanan atas halaman, selesaikan login, lalu simpan sesi.",
                     Toast.LENGTH_LONG
                 ).show()
                 return@setOnClickListener
             }
-            val ua = webView.settings.userAgentString.orEmpty()
+            val ua = webView.settings.userAgentString.ifBlank { DESKTOP_UA }
             prefs(context).edit()
                 .putString(KEY_COOKIE, cookieStr)
                 .putString(KEY_UA, ua)
                 .putLong(KEY_SAVED_AT, System.currentTimeMillis())
                 .apply()
-            cm.flush()
+            runCatching { CookieManager.getInstance().flush() }
             dialog.dismiss()
-            onDone("Sesi Bstation tersimpan! Kualitas video akan mengikuti hak akunmu.")
+            onDone("Sesi Bstation tersimpan (${flags.joinToString(", ")})! Kualitas video akan mengikuti hak akunmu.")
         }
         webView.loadUrl(MAIN_URL)
     }

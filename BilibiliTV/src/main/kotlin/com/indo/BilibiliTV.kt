@@ -50,12 +50,17 @@ class BilibiliTV : MainAPI() {
     }
 
     override val mainPage = mainPageOf(
+        "home" to "Beranda Bstation (Trending)",
         "timeline" to "Jadwal Anime & Terbaru",
+        "all:sub indo" to "Terbaru Sub Indo",
         "all:drama korea sub indo" to "Drama Korea",
         "all:drama china sub indo" to "Drama China",
         "all:film full movie sub indo" to "Film & Movie",
         "all:variety show sub indo" to "Variety & Acara",
         "all:donghua sub indo" to "Donghua",
+        "all:musik mv" to "Musik & MV",
+        "all:gaming" to "Gaming & Hiburan",
+        "all:dokumenter" to "Dokumenter & Edukasi",
         "search:dub indo" to "Anime Dub Indonesia",
         "search:action" to "Anime Aksi",
         "search:fantasy" to "Anime Fantasi",
@@ -119,6 +124,45 @@ class BilibiliTV : MainAPI() {
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val data = request.data
         return when {
+            data == "home" -> {
+                if (page > 1) return newHomePageResponse(request.name, emptyList(), hasNext = false)
+                val html = app.get(
+                    "$mainUrl/id",
+                    headers = apiHeaders("$mainUrl/id") - "Accept",
+                    timeout = 20L
+                ).text
+                val doc = Jsoup.parse(html)
+                val items = mutableListOf<SearchResponse>()
+                for (card in doc.select("div.bstar-video-card")) {
+                    val link = card.selectFirst("a.bstar-video-card__cover-link, a.bstar-video-card__title-text") ?: continue
+                    val rawHref = link.attr("href").trim()
+                    val img = card.selectFirst("img.bstar-image__img, img")
+                    val poster = img?.attr("src")?.trim()?.takeIf { it.isNotBlank() }?.let {
+                        if (it.startsWith("//")) "https:$it" else it
+                    }
+                    val title = card.selectFirst("a.bstar-video-card__title-text")?.text()?.trim()?.ifBlank { null }
+                        ?: img?.attr("alt")?.trim()?.ifBlank { null }
+                        ?: continue
+                    val playId = Regex("""/id/play/(\d+)""").find(rawHref)?.groupValues?.getOrNull(1)
+                    val videoId = Regex("""/id/video/(\d+)""").find(rawHref)?.groupValues?.getOrNull(1)
+                    when {
+                        playId != null -> items.add(
+                            newAnimeSearchResponse(title, "$mainUrl/id/play/$playId", TvType.Anime) {
+                                this.posterUrl = poster
+                            }
+                        )
+                        videoId != null -> items.add(
+                            newMovieSearchResponse(title, "$mainUrl/id/video/$videoId", TvType.Others) {
+                                this.posterUrl = poster
+                            }
+                        )
+                    }
+                }
+                if (items.isEmpty()) {
+                    throw ErrorLoadingException("Beranda $name kosong dari server.")
+                }
+                newHomePageResponse(request.name, items.distinctBy { it.url }, hasNext = false)
+            }
             data == "timeline" -> {
                 if (page > 1) return newHomePageResponse(request.name, emptyList(), hasNext = false)
                 val res = app.get(
