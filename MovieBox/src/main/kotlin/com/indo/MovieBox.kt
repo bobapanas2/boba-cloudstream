@@ -26,8 +26,10 @@ class MovieBox : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime, TvType.Others)
 
     private var bearerToken: String? = null
+    private var cachedTokenHost: String? = null
     private val homeMutex = Mutex()
     private var cachedHomeOps: List<Map<String, Any?>>? = null
+    private var cachedHomeHost: String? = null
     private var cachedHomeAt: Long = 0L
 
     override val mainPage: List<MainPageData>
@@ -47,8 +49,37 @@ class MovieBox : MainAPI() {
         return "$ts,$md5"
     }
 
+    private suspend fun fetchWithFallback(
+        path: String,
+        headers: Map<String, String>,
+        referer: String? = null,
+        postJson: String? = null,
+        timeout: Long = 20L
+    ): String {
+        val hosts = MovieBoxSettings.fallbackHosts(CommonActivity.activity, apiBase)
+        var lastError: Throwable? = null
+        var lastBody = ""
+        for (host in hosts) {
+            try {
+                val respText = if (postJson != null) {
+                    app.post("$host$path", json = JsonAsString(postJson), headers = headers, referer = referer, timeout = timeout).text
+                } else {
+                    app.get("$host$path", headers = headers, referer = referer, timeout = timeout).text
+                }
+                if (respText.isNotBlank() && respText.trimStart().startsWith("{")) {
+                    return respText
+                }
+                lastBody = respText
+            } catch (t: Throwable) {
+                lastError = t
+            }
+        }
+        if (lastBody.isNotBlank()) return lastBody
+        throw lastError ?: IllegalStateException("Semua mirror MovieBox gagal diakses")
+    }
+
     private suspend fun apiGet(path: String): String {
-        return app.get("$apiBase$path", headers = baseHeaders, timeout = 20L).text
+        return fetchWithFallback(path, headers = baseHeaders, timeout = 20L)
     }
 
     private suspend fun apiPost(path: String, data: String): String {
@@ -58,21 +89,33 @@ class MovieBox : MainAPI() {
             "X-Request-Lang" to "en",
             "X-Client-Token" to clientTimeToken()
         )
-        return app.post("$apiBase$path", json = JsonAsString(data), headers = headers, referer = "$mainUrl/").text ?: ""
+        return fetchWithFallback(path, headers = headers, referer = "$mainUrl/", postJson = data, timeout = 20L)
     }
 
     private suspend fun getBearerToken(): String {
+        val currentHost = apiBase
+        if (cachedTokenHost != currentHost) {
+            bearerToken = null
+            cachedTokenHost = currentHost
+        }
         bearerToken?.let { return it }
         val headers = baseHeaders + mapOf(
             "Authorization" to "",
             "X-Request-Lang" to "en",
             "X-Client-Token" to clientTimeToken()
         )
-        val resp = app.get("$apiBase/wefeed-h5api-bff/home?host=themoviebox.org", headers = headers, referer = "$mainUrl/")
-        val xUser = resp.headers["x-user"] ?: ""
-        val token = tryParseJson<Map<String, Any?>>(xUser)?.get("token")?.toString()
-        if (!token.isNullOrBlank()) {
-            bearerToken = token
+        for (host in MovieBoxSettings.fallbackHosts(CommonActivity.activity, currentHost)) {
+            val ok = runCatching {
+                val resp = app.get("$host/wefeed-h5api-bff/home?host=themoviebox.org", headers = headers, referer = "$mainUrl/")
+                val xUser = resp.headers["x-user"] ?: ""
+                val token = tryParseJson<Map<String, Any?>>(xUser)?.get("token")?.toString()
+                if (!token.isNullOrBlank()) {
+                    bearerToken = token
+                    cachedTokenHost = currentHost
+                    true
+                } else false
+            }.getOrDefault(false)
+            if (ok) break
         }
         return bearerToken ?: ""
     }
@@ -83,7 +126,7 @@ class MovieBox : MainAPI() {
             "X-Request-Lang" to "en",
             "X-Client-Token" to clientTimeToken()
         )
-        return app.get("$apiBase$path", headers = headers, referer = "$mainUrl/").text
+        return fetchWithFallback(path, headers = headers, referer = "$mainUrl/", timeout = 20L)
     }
 
     private suspend fun tokenGet(path: String): String {
@@ -160,11 +203,16 @@ class MovieBox : MainAPI() {
     }
 
     private suspend fun getHomeOperatingLists(): List<Map<String, Any?>> {
+        val currentHost = apiBase
         val now = System.currentTimeMillis()
-        cachedHomeOps?.takeIf { (now - cachedHomeAt) < 10 * 60_000L }?.let { return it }
+        if (cachedHomeHost == currentHost) {
+            cachedHomeOps?.takeIf { (now - cachedHomeAt) < 10 * 60_000L }?.let { return it }
+        }
         return homeMutex.withLock {
             val now2 = System.currentTimeMillis()
-            cachedHomeOps?.takeIf { (now2 - cachedHomeAt) < 10 * 60_000L }?.let { return@withLock it }
+            if (cachedHomeHost == currentHost) {
+                cachedHomeOps?.takeIf { (now2 - cachedHomeAt) < 10 * 60_000L }?.let { return@withLock it }
+            }
             val raw = apiGetWithToken("/wefeed-h5api-bff/home?host=themoviebox.org")
             val root = tryParseJson<Map<String, Any?>>(raw)
             val data = root?.get("data") as? Map<*, *>
@@ -174,6 +222,7 @@ class MovieBox : MainAPI() {
                 .orEmpty()
             if (ops.isNotEmpty()) {
                 cachedHomeOps = ops
+                cachedHomeHost = currentHost
                 cachedHomeAt = now2
             }
             ops
