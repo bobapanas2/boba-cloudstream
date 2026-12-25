@@ -59,6 +59,16 @@ class JuraganFilm : MainAPI() {
 
     private val cfKiller = CloudflareKiller()
 
+    private fun isIcefileLike(url: String): Boolean {
+        val low = url.lowercase()
+        return low.contains("icefile.web.id") ||
+            low.contains("acefile.web.id") ||
+            Regex("""https?://(?:www\.)?[a-z0-9-]+\.web\.id/embed/""").containsMatchIn(low)
+    }
+
+    private fun normalizePlayerUrl(url: String): String =
+        url.replace(Regex("""^(https?://)www\.(?=[a-z0-9-]+\.web\.id/)""", RegexOption.IGNORE_CASE), "$1")
+
 
     private fun isChallengeHtml(html: String): Boolean {
         val lower = html.lowercase()
@@ -348,8 +358,8 @@ class JuraganFilm : MainAPI() {
         if (isSeries && season == 1 && !explicitSeason1) {
             val firstIcefile = doc.select("iframe[src], iframe[data-src]")
                 .mapNotNull { fixUrlNull(it.attr("src").ifBlank { it.attr("data-src") }) }
-                .map { it.replace("www.icefile.web.id", "icefile.web.id") }
-                .firstOrNull { it.contains("icefile.web.id") }
+                .map { normalizePlayerUrl(it) }
+                .firstOrNull { isIcefileLike(it) }
             if (firstIcefile != null) {
                 val cfgTitle = runCatching {
                     val res = app.get(
@@ -579,11 +589,11 @@ class JuraganFilm : MainAPI() {
         val embedUrls = doc.select("iframe[src], iframe[data-src]")
             .mapNotNull { fixUrlNull(it.attr("src").ifBlank { it.attr("data-src") }) }
             .filter { !it.contains("youtube.com") && !it.contains("youtu.be") }
-            // Host pemutar dinormalisasi ke telanjang: www.icefile.web.id
-            // membuat konfigurasi gagal dibuka dan token/stream 403.
-            .map { it.replace("www.icefile.web.id", "icefile.web.id") }
+            // Host pemutar dinormalisasi ke telanjang (icefile/acefile/*.web.id):
+            // varian www. kadang membuat konfigurasi gagal dibuka dan token/stream 403.
+            .map { normalizePlayerUrl(it) }
             .distinct()
-        if (embedUrls.none { it.contains("icefile.web.id") }) {
+        if (embedUrls.none { isIcefileLike(it) }) {
             // Direct MP4/HLS hanya cadangan generasi situs lama.
             // Bila pemutar icefile ada, tautan langsung di HTML
             // (iklan/trailer) tidak boleh menang: link-nya ketemu
@@ -604,12 +614,12 @@ class JuraganFilm : MainAPI() {
             throw ErrorLoadingException("Tidak ada pemutar di halaman Juragan Film ini.")
         }
 
-        val ordered = embedUrls.sortedBy { if (it.contains("icefile.web.id")) 0 else 1 }
+        val ordered = embedUrls.sortedBy { if (isIcefileLike(it)) 0 else 1 }
         var lastError: String? = null
         for (embedUrl in ordered) {
             if (found) break
             runCatching {
-                if (embedUrl.contains("icefile.web.id")) {
+                if (isIcefileLike(embedUrl)) {
                     // Jalur utama: buka konfigurasi pemutar langsung
                     // (unseal + token + probe range), tanpa WebView.
                     // Capture WebView hanya cadangan bila konfigurasi
