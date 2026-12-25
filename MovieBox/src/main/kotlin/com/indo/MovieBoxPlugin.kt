@@ -8,6 +8,5 @@ import com.lagradost.cloudstream3.plugins.Plugin
 class MovieBoxPlugin : Plugin() {
     override fun load(context: Context) {
         registerMainAPI(MovieBox())
-        openSettings = { ctx -> MovieBoxSettings.showSettings(ctx) }
     }
 }

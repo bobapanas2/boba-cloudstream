@@ -16,8 +16,13 @@ import java.util.Locale
 
 class MovieBox : MainAPI() {
     override var mainUrl = "https://themoviebox.org"
-    private val apiBase: String
-        get() = MovieBoxSettings.apiBase(CommonActivity.activity)
+    private val apiBase = "https://h5-api.aoneroom.com"
+    private val mirrorHosts = listOf(
+        "https://h5-api.aoneroom.com",
+        "https://movieboxonline.net",
+        "https://moviebox.biz",
+        "https://h5.inmoviebox.com"
+    )
 
     override var name = "MovieBox"
     override val hasMainPage = true
@@ -26,14 +31,36 @@ class MovieBox : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime, TvType.Others)
 
     private var bearerToken: String? = null
-    private var cachedTokenHost: String? = null
     private val homeMutex = Mutex()
     private var cachedHomeOps: List<Map<String, Any?>>? = null
-    private var cachedHomeHost: String? = null
     private var cachedHomeAt: Long = 0L
 
-    override val mainPage: List<MainPageData>
-        get() = MovieBoxSettings.buildMainPage(CommonActivity.activity)
+    override val mainPage = mainPageOf(
+        "rank:872031290915189720" to "Trending",
+        "rank:4380734070238626200" to "K-Drama: New Release",
+        "rank:6528093688173053896" to "Trending Indonesia",
+        "home:Trending Movies" to "Trending Movies",
+        "home:Trending Drama" to "Trending Drama",
+        "home:Trending Indonesian Movies" to "Film Indonesia Trending",
+        "home:Trending Indonesian Drama" to "Drama Indonesia Trending",
+        "home:Trending C-Drama" to "Trending C-Drama",
+        "home:Thai-Drama" to "Thai-Drama",
+        "home:Trending Japanese Drama" to "Drama Jepang Trending",
+        "home:Trending Western" to "Trending Western",
+        "home:Into Animeverse" to "Animeverse",
+        "home:Trending Indo Dubbed" to "Dub Indonesia",
+        "home:Recently Added" to "Baru Ditambahkan",
+        "home:Free Now" to "Gratis Sekarang",
+        "home:Midnight Horror" to "Horror Malam",
+        "home:Indonesian Horror Stories" to "Horror Indonesia",
+        "home:Action & Crime" to "Action & Crime",
+        "home:100% LOVE" to "Romance & Love",
+        "home:Family Time" to "Family Time",
+        "home:Animated Flim" to "Animasi",
+        "home:Cyberpunk World" to "Sci-Fi & Cyberpunk",
+        "home:Monster & Titan" to "Monster & Titan",
+        "home:Hot Short TV" to "Short TV Populer"
+    )
 
     private val baseHeaders = mapOf(
         "Accept" to "application/json",
@@ -56,10 +83,9 @@ class MovieBox : MainAPI() {
         postJson: String? = null,
         timeout: Long = 20L
     ): String {
-        val hosts = MovieBoxSettings.fallbackHosts(CommonActivity.activity, apiBase)
         var lastError: Throwable? = null
         var lastBody = ""
-        for (host in hosts) {
+        for (host in mirrorHosts) {
             try {
                 val respText = if (postJson != null) {
                     app.post("$host$path", json = JsonAsString(postJson), headers = headers, referer = referer, timeout = timeout).text
@@ -93,25 +119,19 @@ class MovieBox : MainAPI() {
     }
 
     private suspend fun getBearerToken(): String {
-        val currentHost = apiBase
-        if (cachedTokenHost != currentHost) {
-            bearerToken = null
-            cachedTokenHost = currentHost
-        }
         bearerToken?.let { return it }
         val headers = baseHeaders + mapOf(
             "Authorization" to "",
             "X-Request-Lang" to "en",
             "X-Client-Token" to clientTimeToken()
         )
-        for (host in MovieBoxSettings.fallbackHosts(CommonActivity.activity, currentHost)) {
+        for (host in mirrorHosts) {
             val ok = runCatching {
                 val resp = app.get("$host/wefeed-h5api-bff/home?host=themoviebox.org", headers = headers, referer = "$mainUrl/")
                 val xUser = resp.headers["x-user"] ?: ""
                 val token = tryParseJson<Map<String, Any?>>(xUser)?.get("token")?.toString()
                 if (!token.isNullOrBlank()) {
                     bearerToken = token
-                    cachedTokenHost = currentHost
                     true
                 } else false
             }.getOrDefault(false)
@@ -203,16 +223,11 @@ class MovieBox : MainAPI() {
     }
 
     private suspend fun getHomeOperatingLists(): List<Map<String, Any?>> {
-        val currentHost = apiBase
         val now = System.currentTimeMillis()
-        if (cachedHomeHost == currentHost) {
-            cachedHomeOps?.takeIf { (now - cachedHomeAt) < 10 * 60_000L }?.let { return it }
-        }
+        cachedHomeOps?.takeIf { (now - cachedHomeAt) < 10 * 60_000L }?.let { return it }
         return homeMutex.withLock {
             val now2 = System.currentTimeMillis()
-            if (cachedHomeHost == currentHost) {
-                cachedHomeOps?.takeIf { (now2 - cachedHomeAt) < 10 * 60_000L }?.let { return@withLock it }
-            }
+            cachedHomeOps?.takeIf { (now2 - cachedHomeAt) < 10 * 60_000L }?.let { return@withLock it }
             val raw = apiGetWithToken("/wefeed-h5api-bff/home?host=themoviebox.org")
             val root = tryParseJson<Map<String, Any?>>(raw)
             val data = root?.get("data") as? Map<*, *>
@@ -222,7 +237,6 @@ class MovieBox : MainAPI() {
                 .orEmpty()
             if (ops.isNotEmpty()) {
                 cachedHomeOps = ops
-                cachedHomeHost = currentHost
                 cachedHomeAt = now2
             }
             ops
@@ -580,7 +594,7 @@ class MovieBox : MainAPI() {
                 return dur in 1..30 && size in 1..2_000_000L && resStr.isBlank()
             }
 
-            fun emitCaptions(list: List<Map<*, *>>) {
+            suspend fun emitCaptions(list: List<Map<*, *>>) {
                 list.sortedByDescending { cap ->
                     val lang = (cap["lanName"]?.toString() ?: cap["lan"]?.toString()).orEmpty().lowercase()
                     lang.contains("indonesia") || lang == "id" || lang == "ind"
@@ -600,7 +614,7 @@ class MovieBox : MainAPI() {
                 "Accept" to "*/*"
             )
 
-            fun emitItems(items: List<Pair<Map<*, *>, ExtractorLinkType>>, sourceHeaders: Map<String, String>): Boolean {
+            suspend fun emitItems(items: List<Pair<Map<*, *>, ExtractorLinkType>>, sourceHeaders: Map<String, String>): Boolean {
                 var added = false
                 items.sortedByDescending { (item, _) ->
                     val r = (item["resolutions"] ?: item["resolution"])?.toString().orEmpty()
