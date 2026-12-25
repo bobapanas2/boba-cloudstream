@@ -23,7 +23,7 @@ import java.net.URLEncoder
 // Pemutar dimuat lewat AJAX tema (action=muvipro_player_content, tab p1..p5:
 // morencius packed HLS, Abyss/HydraX, dan mirror lain).
 class GudangFilm : MainAPI() {
-    override var mainUrl = "https://gudangfilm.surf"
+    override var mainUrl = "https://gudangfilm.cam"
     override var name = "GudangFilm"
     override val hasMainPage = true
     override var lang = "id"
@@ -74,7 +74,6 @@ class GudangFilm : MainAPI() {
 
     override val mainPage = mainPageOf(
         "" to "Terbaru",
-        "genre/drama/" to "Drama Terbaru",
         "genre/action/" to "Action",
         "genre/drama/" to "Drama",
         "genre/comedy/" to "Comedy",
@@ -136,7 +135,7 @@ class GudangFilm : MainAPI() {
     private fun toSearchResponse(element: Element): SearchResponse? {
         val linkEl = element.selectFirst("h2.entry-title a, .entry-title a, .content-thumbnail a") ?: return null
         val href = fixUrlNull(linkEl.attr("href")) ?: return null
-        if (!href.startsWith(mainUrl)) return null
+        if (!href.contains("gudangfilm", ignoreCase = true)) return null
         val titleEl = element.selectFirst(".entry-title a")
         val textTitle = titleEl?.text()?.trim()?.ifBlank { null }
         val rawTitle = if (textTitle != null && (textTitle.endsWith("…") || textTitle.endsWith("..."))) {

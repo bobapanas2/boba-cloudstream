@@ -97,15 +97,24 @@ object GfyAuth {
     private fun cookieString(map: Map<String, String>): String =
         map.entries.joinToString("; ") { "${it.key}=${it.value}" }
 
-    /** Perbarui cookie sesi tersimpan dari respons situs (rotasi sesi). */
+    /** Perbarui cookie sesi tersimpan dari respons situs (rotasi sesi) secara aman. */
     fun mergeSessionCookies(context: Context?, fresh: Map<String, String>) {
         if (context == null || fresh.isEmpty()) return
         val current = parseCookies(sessionCookie(context))
         if (current.isEmpty()) return
-        current.putAll(fresh)
-        try {
-            prefs(context).edit().putString(KEY_SESSION, cookieString(current)).apply()
-        } catch (_: Exception) {
+        var changed = false
+        for ((k, v) in fresh) {
+            if (k.isBlank() || v.isBlank() || v.equals("deleted", true)) continue
+            if (current[k] != v) {
+                current[k] = v
+                changed = true
+            }
+        }
+        if (changed) {
+            try {
+                prefs(context).edit().putString(KEY_SESSION, cookieString(current)).apply()
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -118,6 +127,15 @@ object GfyAuth {
                 .remove(KEY_SAVED_AT)
             LEGACY_KEYS.forEach { editor.remove(it) }
             editor.apply()
+            val cm = CookieManager.getInstance()
+            val raw = runCatching { cm.getCookie(MAIN_URL).orEmpty() }.getOrDefault("")
+            for (part in raw.split(';')) {
+                val name = part.substringBefore('=').trim()
+                if (name.isNotBlank()) {
+                    cm.setCookie(MAIN_URL, "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/")
+                }
+            }
+            cm.flush()
         } catch (_: Exception) {
         }
     }

@@ -277,9 +277,11 @@ class GfyMultimedx : MainAPI() {
                 loginRequiredMessage(reqHeaders.containsKey("Cookie"))
             )
         }
-        GfyAuth.mergeSessionCookies(
-            com.lagradost.cloudstream3.CommonActivity.activity, resp.cookies
-        )
+        if (resp.code in 200..399) {
+            GfyAuth.mergeSessionCookies(
+                com.lagradost.cloudstream3.CommonActivity.activity, resp.cookies
+            )
+        }
 
         // The h1 can be the site tagline ("Satu ruang. Banyak
         // cerita.") instead of the film title; reject tagline/site
@@ -439,9 +441,11 @@ class GfyMultimedx : MainAPI() {
                 loginRequiredMessage(reqHeaders.containsKey("Cookie"))
             )
         }
-        GfyAuth.mergeSessionCookies(
-            com.lagradost.cloudstream3.CommonActivity.activity, pageResp.cookies
-        )
+        if (pageResp.code in 200..399) {
+            GfyAuth.mergeSessionCookies(
+                com.lagradost.cloudstream3.CommonActivity.activity, pageResp.cookies
+            )
+        }
 
         // 1. Extract subtitles from <track>
         doc.select("track[kind='subtitles'], track[src]").forEach { track ->
@@ -501,15 +505,17 @@ class GfyMultimedx : MainAPI() {
                         cookies = cookies
                     )
                     if (postResp.code == 419 && attempt == 1) {
-                        // Stale token: refresh the page cookies once.
+                        // Stale token: refresh the page cookies once only when valid.
                         val refresh = app.get(data, headers = reqHeaders, timeout = 20L)
-                        GfyAuth.mergeSessionCookies(
-                            com.lagradost.cloudstream3.CommonActivity.activity,
-                            refresh.cookies
-                        )
-                        cookies = GfyAuth.sessionCookieMap(
-                            com.lagradost.cloudstream3.CommonActivity.activity
-                        ) + refresh.cookies
+                        if (refresh.code in 200..399 && !refresh.url.contains("/akun/masuk")) {
+                            GfyAuth.mergeSessionCookies(
+                                com.lagradost.cloudstream3.CommonActivity.activity,
+                                refresh.cookies
+                            )
+                            cookies = GfyAuth.sessionCookieMap(
+                                com.lagradost.cloudstream3.CommonActivity.activity
+                            ) + refresh.cookies.filterValues { it.isNotBlank() && !it.equals("deleted", true) }
+                        }
                         continue
                     }
                     if (postResp.code !in 200..299) {

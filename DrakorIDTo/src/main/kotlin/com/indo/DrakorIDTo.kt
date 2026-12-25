@@ -69,7 +69,9 @@ class DrakorIDTo : MainAPI() {
             try {
                 val res = app.get(url, headers = hdrs, timeout = 20L)
                 if (!isChallengeHtml(res.text)) {
-                    DrakorIDToAuth.mergeSessionCookies(CommonActivity.activity, res.cookies)
+                    if (res.code in 200..399) {
+                        DrakorIDToAuth.mergeSessionCookies(CommonActivity.activity, res.cookies)
+                    }
                     return res.code to res.text
                 }
             } catch (e: Exception) {
@@ -80,7 +82,9 @@ class DrakorIDTo : MainAPI() {
             app.get(url, headers = hdrs, interceptor = cfKiller, timeout = 30L)
         }.getOrNull()
         if (solved != null && !isChallengeHtml(solved.text)) {
-            DrakorIDToAuth.mergeSessionCookies(CommonActivity.activity, solved.cookies)
+            if (solved.code in 200..399) {
+                DrakorIDToAuth.mergeSessionCookies(CommonActivity.activity, solved.cookies)
+            }
             return solved.code to solved.text
         }
         throw ErrorLoadingException(

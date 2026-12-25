@@ -2,13 +2,18 @@ package com.indo
 
 import android.app.AlertDialog
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -91,7 +96,7 @@ object DrakorIDToAuth {
         if (current.isEmpty()) return
         var changed = false
         for ((k, v) in fresh) {
-            if (k.isBlank() || v.isBlank()) continue
+            if (k.isBlank() || v.isBlank() || v.equals("deleted", true)) continue
             if (k.startsWith("streaming-", ignoreCase = true)) continue
             if (current[k] != v) {
                 current[k] = v
@@ -310,33 +315,56 @@ object DrakorIDToAuth {
             .show()
     }
 
-    private fun showAccountWebView(context: Context) {
-        val webView = WebView(context)
-        webView.settings.javaScriptEnabled = true
-        webView.settings.domStorageEnabled = true
-        webView.webViewClient = WebViewClient()
-        val cm = CookieManager.getInstance()
-        cm.setAcceptCookie(true)
-        cm.setAcceptThirdPartyCookies(webView, true)
-        sessionCookieMap(context).forEach { (k, v) ->
-            cm.setCookie(MAIN_URL, "$k=$v; Path=/")
-        }
-        cm.flush()
-        val dialog = AlertDialog.Builder(context)
-            .setTitle("Akun drakorid.to")
-            .setView(webView)
-            .setNegativeButton("Tutup", null)
-            .create()
-        dialog.setOnDismissListener { webView.destroy() }
-        dialog.show()
-        webView.loadUrl(ACCOUNT_URL)
+    private fun isAllowedNavHost(uri: Uri?): Boolean {
+        val scheme = uri?.scheme?.lowercase().orEmpty()
+        if (scheme != "http" && scheme != "https") return false
+        val host = uri?.host?.lowercase().orEmpty()
+        return host == "drakorid.to" ||
+            host.endsWith(".drakorid.to") ||
+            host == "challenges.cloudflare.com" ||
+            host.endsWith(".cloudflare.com") ||
+            host.startsWith("accounts.google.") ||
+            host.endsWith(".google.com") ||
+            host.endsWith(".gstatic.com")
     }
 
-    fun showWebLogin(context: Context, onDone: (String) -> Unit) {
-        val webView = WebView(context).apply {
+    private fun createConfiguredWebView(context: Context): WebView =
+        WebView(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            webViewClient = WebViewClient()
+            settings.javaScriptCanOpenWindowsAutomatically = false
+            settings.setSupportMultipleWindows(true)
+            settings.builtInZoomControls = true
+            settings.displayZoomControls = false
+            settings.userAgentString = settings.userAgentString
+                ?.replace("; wv", "")
+                ?.replace(Regex("""Version/\d+\.\d+\s*"""), "")
+                ?.trim()
+                ?: settings.userAgentString
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    return !isAllowedNavHost(request?.url)
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                    val uri = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    return !isAllowedNavHost(uri)
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    runCatching { CookieManager.getInstance().flush() }
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: Message?
+                ): Boolean = false
+            }
             isFocusable = true
             isFocusableInTouchMode = true
             setOnTouchListener { v, event ->
@@ -348,26 +376,67 @@ object DrakorIDToAuth {
                 false
             }
         }
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
-        val desiredHeight = (context.resources.displayMetrics.heightPixels * 0.62f).toInt()
-        val container = FrameLayout(context).apply {
+    private fun buildWebContainer(
+        context: Context,
+        webView: WebView,
+        homeUrl: String,
+        homeLabel: String
+    ): LinearLayout {
+        val navBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
             addView(
-                webView,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    desiredHeight
-                )
+                Button(context).apply {
+                    text = "←"
+                    setOnClickListener { if (webView.canGoBack()) webView.goBack() }
+                },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            addView(
+                Button(context).apply {
+                    text = "→"
+                    setOnClickListener { if (webView.canGoForward()) webView.goForward() }
+                },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            addView(
+                Button(context).apply {
+                    text = "↻"
+                    setOnClickListener { webView.reload() }
+                },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            addView(
+                Button(context).apply {
+                    text = homeLabel
+                    setOnClickListener { webView.loadUrl(homeUrl) }
+                },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f)
             )
         }
+        val desiredHeight = (context.resources.displayMetrics.heightPixels * 0.58f).toInt()
+        val webFrame = FrameLayout(context).apply {
+            addView(
+                webView,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, desiredHeight)
+            )
+        }
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(navBar)
+            addView(webFrame)
+        }
+    }
 
-        val dialog = AlertDialog.Builder(context)
-            .setTitle("Login drakorid.to")
-            .setView(container)
-            .setPositiveButton("Sudah login, simpan sesi", null)
-            .setNegativeButton("Batal", null)
-            .create()
+    private fun attachDialogWebViewFixes(dialog: AlertDialog, webView: WebView) {
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP && webView.canGoBack()) {
+                webView.goBack()
+                true
+            } else {
+                false
+            }
+        }
         dialog.setOnDismissListener { webView.destroy() }
         dialog.show()
         // AlertDialog tanpa EditText bawaan menandai window dengan FLAG_NOT_FOCUSABLE /
@@ -381,10 +450,52 @@ object DrakorIDToAuth {
             win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
         webView.requestFocus(View.FOCUS_DOWN)
+    }
+
+    private fun showAccountWebView(context: Context) {
+        val webView = createConfiguredWebView(context)
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(webView, true)
+        sessionCookieMap(context).forEach { (k, v) ->
+            cm.setCookie(MAIN_URL, "$k=$v; Path=/")
+        }
+        cm.flush()
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("Akun drakorid.to")
+            .setView(buildWebContainer(context, webView, ACCOUNT_URL, "Akun"))
+            .setNegativeButton("Tutup", null)
+            .create()
+        attachDialogWebViewFixes(dialog, webView)
+        webView.loadUrl(ACCOUNT_URL)
+    }
+
+    fun showWebLogin(context: Context, onDone: (String) -> Unit) {
+        val webView = createConfiguredWebView(context)
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("Login drakorid.to")
+            .setView(buildWebContainer(context, webView, LOGIN_URL, "Login"))
+            .setPositiveButton("Sudah login, simpan sesi", null)
+            .setNegativeButton("Batal", null)
+            .create()
+        attachDialogWebViewFixes(dialog, webView)
 
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+            val cm = CookieManager.getInstance()
+            runCatching { cm.flush() }
             val currentUrl = webView.url.orEmpty()
-            val cookies = CookieManager.getInstance().getCookie(MAIN_URL).orEmpty()
+            val merged = LinkedHashMap<String, String>()
+            listOf(MAIN_URL, ACCOUNT_URL, currentUrl).distinct().forEach { u ->
+                if (u.startsWith("https://drakorid.to")) {
+                    parseCookies(runCatching { cm.getCookie(u).orEmpty() }.getOrDefault("")).forEach { (k, v) ->
+                        if (v.isNotBlank()) merged[k] = v
+                    }
+                }
+            }
+            val cookies = cookieString(merged)
             val ua = webView.settings.userAgentString.orEmpty()
             if (currentUrl.contains("/login", ignoreCase = true) || cookies.isBlank()) {
                 Toast.makeText(
@@ -422,7 +533,7 @@ object DrakorIDToAuth {
                     .putString(KEY_SESSION_UA, ua)
                     .putLong(KEY_SAVED_AT, System.currentTimeMillis())
                     .apply()
-                CookieManager.getInstance().flush()
+                runCatching { cm.flush() }
                 dialog.dismiss()
                 onDone("Sesi login drakorid.to berhasil disimpan!")
             }
