@@ -8,15 +8,12 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.nicehttp.JsonAsString
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.Locale
 
 class MovieBox : MainAPI() {
     override var mainUrl = "https://themoviebox.org"
-    private val apiBase = "https://h5-api.aoneroom.com"
     private val mirrorHosts = listOf(
         "https://h5-api.aoneroom.com",
         "https://movieboxonline.net",
@@ -31,35 +28,11 @@ class MovieBox : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime, TvType.Others)
 
     private var bearerToken: String? = null
-    private val homeMutex = Mutex()
-    private var cachedHomeOps: List<Map<String, Any?>>? = null
-    private var cachedHomeAt: Long = 0L
 
     override val mainPage = mainPageOf(
-        "rank:872031290915189720" to "Trending",
-        "rank:4380734070238626200" to "K-Drama: New Release",
-        "rank:6528093688173053896" to "Trending Indonesia",
-        "home:Trending Movies" to "Trending Movies",
-        "home:Trending Drama" to "Trending Drama",
-        "home:Trending Indonesian Movies" to "Film Indonesia Trending",
-        "home:Trending Indonesian Drama" to "Drama Indonesia Trending",
-        "home:Trending C-Drama" to "Trending C-Drama",
-        "home:Thai-Drama" to "Thai-Drama",
-        "home:Trending Japanese Drama" to "Drama Jepang Trending",
-        "home:Trending Western" to "Trending Western",
-        "home:Into Animeverse" to "Animeverse",
-        "home:Trending Indo Dubbed" to "Dub Indonesia",
-        "home:Recently Added" to "Baru Ditambahkan",
-        "home:Free Now" to "Gratis Sekarang",
-        "home:Midnight Horror" to "Horror Malam",
-        "home:Indonesian Horror Stories" to "Horror Indonesia",
-        "home:Action & Crime" to "Action & Crime",
-        "home:100% LOVE" to "Romance & Love",
-        "home:Family Time" to "Family Time",
-        "home:Animated Flim" to "Animasi",
-        "home:Cyberpunk World" to "Sci-Fi & Cyberpunk",
-        "home:Monster & Titan" to "Monster & Titan",
-        "home:Hot Short TV" to "Short TV Populer"
+        "872031290915189720" to "Trending",
+        "4380734070238626200" to "K-Drama: New Release",
+        "6528093688173053896" to "Trending Indonesia"
     )
 
     private val baseHeaders = mapOf(
@@ -222,32 +195,8 @@ class MovieBox : MainAPI() {
         }
     }
 
-    private suspend fun getHomeOperatingLists(): List<Map<String, Any?>> {
-        val now = System.currentTimeMillis()
-        cachedHomeOps?.takeIf { (now - cachedHomeAt) < 10 * 60_000L }?.let { return it }
-        return homeMutex.withLock {
-            val now2 = System.currentTimeMillis()
-            cachedHomeOps?.takeIf { (now2 - cachedHomeAt) < 10 * 60_000L }?.let { return@withLock it }
-            val raw = apiGetWithToken("/wefeed-h5api-bff/home?host=themoviebox.org")
-            val root = tryParseJson<Map<String, Any?>>(raw)
-            val data = root?.get("data") as? Map<*, *>
-            val ops = (data?.get("operatingList") as? List<*>)
-                ?.mapNotNull { it as? Map<String, Any?> }
-                ?.filter { it["type"]?.toString() == "SUBJECTS_MOVIE" }
-                .orEmpty()
-            if (ops.isNotEmpty()) {
-                cachedHomeOps = ops
-                cachedHomeAt = now2
-            }
-            ops
-        }
-    }
-
     private fun isSafeSubject(s: Map<String, Any?>): Boolean =
         (s["isPornographic"] as? Boolean) != true && toInt(s["subjectType"]) != 6
-
-    private fun normalizeOpTitle(raw: String): String =
-        raw.lowercase().replace(Regex("""[^a-z0-9]+"""), " ").trim()
 
     private fun formatSize(bytes: Long): String = when {
         bytes >= 1_073_741_824L -> String.format(Locale.US, "%.2f GB", bytes / 1_073_741_824.0)
@@ -256,24 +205,7 @@ class MovieBox : MainAPI() {
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val data = request.data
-        if (data.startsWith("home:")) {
-            if (page > 1) return newHomePageResponse(request.name, emptyList(), hasNext = false)
-            val wanted = normalizeOpTitle(data.removePrefix("home:"))
-            val ops = runCatching { getHomeOperatingLists() }.getOrDefault(emptyList())
-            val matched = ops.filter { op ->
-                val t = normalizeOpTitle(op["title"]?.toString().orEmpty())
-                t == wanted || t.contains(wanted) || wanted.contains(t)
-            }
-            val subjects = matched
-                .flatMap { (it["subjects"] as? List<*>)?.mapNotNull { s -> s as? Map<String, Any?> }.orEmpty() }
-                .filter { isSafeSubject(it) }
-            val items = subjects
-                .mapNotNull { toSearchResponseFromSubject(it) }
-                .distinctBy { it.url }
-            return newHomePageResponse(request.name, items, hasNext = false)
-        }
-        val rankingId = data.removePrefix("rank:")
+        val rankingId = request.data
         val raw = apiGetWithToken("/wefeed-h5api-bff/ranking-list/content?id=$rankingId&page=$page&perPage=12")
         val items = toSubjectList(raw)
             .filter { isSafeSubject(it) }
@@ -322,10 +254,17 @@ class MovieBox : MainAPI() {
                         .put("perPage", 28)
                         .put("subjectType", 0)
                         .toString()
-                    val resp = app.post("$apiBase/wefeed-h5api-bff/subject/search", json = JsonAsString(body), headers = headers, referer = "$mainUrl/")
-                    val raw = resp.text ?: ""
+                    val raw = runCatching {
+                        fetchWithFallback(
+                            "/wefeed-h5api-bff/subject/search",
+                            headers = headers,
+                            referer = "$mainUrl/",
+                            postJson = body,
+                            timeout = 20L
+                        )
+                    }.getOrDefault("")
                     val root = tryParseJson<Map<String, Any?>>(raw)
-                    if (resp.code == 401 || toInt(root?.get("code")) == 401) break
+                    if (toInt(root?.get("code")) == 401) break
                     val data = root?.get("data") as? Map<*, *> ?: break
                     val pager = data["pager"] as? Map<*, *>
                     hasMore = pager?.get("hasMore") as? Boolean ?: false
@@ -349,13 +288,11 @@ class MovieBox : MainAPI() {
             }
         }
 
-        // mainPage: pasangan (id ranking/home, nama seksi).
-        val pools = mainPage
-            .filter { !it.data.startsWith("home:") }
-            .flatMap { (id, _) ->
-                val r = apiGetWithToken("/wefeed-h5api-bff/ranking-list/content?id=${id.removePrefix("rank:")}&page=1&perPage=20")
-                toSubjectList(r)
-            }
+        // mainPage: pasangan (id ranking, nama seksi).
+        val pools = mainPage.flatMap { (id, _) ->
+            val r = apiGetWithToken("/wefeed-h5api-bff/ranking-list/content?id=$id&page=1&perPage=20")
+            toSubjectList(r)
+        }
 
         return pools
             .distinctBy { it["detailPath"]?.toString() }
