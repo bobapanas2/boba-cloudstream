@@ -569,51 +569,46 @@ class MovieBox : MainAPI() {
             var dubFound = false
             var captionStreamId: String? = null
             var captionHeaders: Map<String, String>? = null
+            var inlineCaptionsAdded = false
 
-            for ((curSe, curEp) in tryConfigs) {
-                // Host SPA harus themoviebox.org: host lama ditolak
-                // 403 invalid region.
-                val spaReferer = "$mainUrl/spa/videoPlayPage/movies/$detailPath?id=$dubId&type=/movie/detail&detailSe=$curSe&detailEp=$curEp&lang=en"
-                val headers = mapOf(
-                    "Accept" to "application/json",
-                    "User-Agent" to USER_AGENT,
-                    "X-Client-Info" to "{\"timezone\":\"Asia/Jakarta\"}",
-                    "X-Vip-Restrict" to "0",
-                    "Referer" to spaReferer
-                )
+            fun isDummyUpgradeVideo(item: Map<*, *>, url: String): Boolean {
+                if (url.contains("macdn.aoneroom.com/other/", true)) return true
+                if (url.contains("80da52722ee7de7a4303290af6783424", true)) return true
+                val dur = toInt(item["duration"]) ?: 0
+                val size = item["size"]?.toString()?.toLongOrNull() ?: 0L
+                val resStr = (item["resolutions"] ?: item["resolution"])?.toString()?.trim().orEmpty()
+                return dur in 1..30 && size in 1..2_000_000L && resStr.isBlank()
+            }
 
-                val playRaw = app.get(
-                    "$apiBase/wefeed-h5api-bff/subject/play?subjectId=$dubId&se=$curSe&ep=$curEp&detailPath=$detailPath&streamSignType=0",
-                    headers = headers
-                ).text
-
-                val playRoot = tryParseJson<Map<String, Any?>>(playRaw) ?: continue
-                val playData = playRoot["data"] as? Map<*, *> ?: continue
-                val hasResource = playData["hasResource"] as? Boolean ?: false
-                if (!hasResource) continue
-
-                val streams = (playData["streams"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
-                    .map { it to ExtractorLinkType.VIDEO }
-                val hls = (playData["hls"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
-                    .map { it to ExtractorLinkType.M3U8 }
-                val dash = (playData["dash"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
-                    .map { it to ExtractorLinkType.DASH }
-                val all = (streams + hls + dash).sortedByDescending { (item, _) ->
-                    val r = item["resolutions"]?.toString().orEmpty()
-                    Regex("""(\d{3,4})""").find(r)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            fun emitCaptions(list: List<Map<*, *>>) {
+                list.sortedByDescending { cap ->
+                    val lang = (cap["lanName"]?.toString() ?: cap["lan"]?.toString()).orEmpty().lowercase()
+                    lang.contains("indonesia") || lang == "id" || lang == "ind"
+                }.forEach { capMap ->
+                    val capUrl = capMap["url"]?.toString()?.takeIf { it.startsWith("http") } ?: return@forEach
+                    val capLang = capMap["lanName"]?.toString() ?: capMap["lan"]?.toString() ?: "Unknown"
+                    if (!seenCaptions.add("$capLang|$capUrl")) return@forEach
+                    subtitleCallback(newSubtitleFile(capLang, capUrl))
+                    inlineCaptionsAdded = true
                 }
-                if (all.isEmpty()) continue
+            }
 
-                val streamHeaders = mapOf(
-                    "Referer" to "$mainUrl/",
-                    "Origin" to mainUrl,
-                    "User-Agent" to USER_AGENT,
-                    "Accept" to "*/*"
-                )
+            val streamHeaders = mapOf(
+                "Referer" to "$mainUrl/",
+                "Origin" to mainUrl,
+                "User-Agent" to USER_AGENT,
+                "Accept" to "*/*"
+            )
 
-                all.forEach { (item, baseType) ->
+            fun emitItems(items: List<Pair<Map<*, *>, ExtractorLinkType>>, sourceHeaders: Map<String, String>): Boolean {
+                var added = false
+                items.sortedByDescending { (item, _) ->
+                    val r = (item["resolutions"] ?: item["resolution"])?.toString().orEmpty()
+                    Regex("""(\d{3,4})""").find(r)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                }.forEach { (item, baseType) ->
                     val u = item["url"]?.toString()?.takeIf { it.startsWith("http") } ?: return@forEach
-                    val res = item["resolutions"]?.toString()?.ifBlank { null }
+                    if (isDummyUpgradeVideo(item, u)) return@forEach
+                    val resRaw = (item["resolutions"] ?: item["resolution"])?.toString()?.trim()?.ifBlank { null }
                     val streamId = item["id"]?.toString()?.takeIf { it.isNotBlank() }
                     val streamKey = streamId ?: u.substringBefore("?")
                     if (!seenStreams.add(streamKey)) return@forEach
@@ -633,7 +628,7 @@ class MovieBox : MainAPI() {
                     val sizeBytes = item["size"]?.toString()?.toLongOrNull() ?: 0L
                     val sizeTag = if (sizeBytes > 0L) formatSize(sizeBytes).ifBlank { null } else null
                     val metaSuffix = listOfNotNull(fmtTag, codecTag, sizeTag).joinToString(" • ")
-                    val resLabel = res?.let { if (it.endsWith("p", true)) it else "${it}p" } ?: "Auto"
+                    val resLabel = resRaw?.let { if (it.endsWith("p", true)) it else "${it}p" } ?: "Auto"
                     val label = buildString {
                         if (dubs.isNotEmpty()) append(dubName).append(" ")
                         append(resLabel)
@@ -641,12 +636,12 @@ class MovieBox : MainAPI() {
                     }
 
                     val q = when {
-                        (res ?: "").contains("2160") || u.contains("2160", true) -> Qualities.P2160.value
-                        (res ?: "").contains("1440") || u.contains("1440", true) -> Qualities.P1440.value
-                        (res ?: "").contains("1080") || u.contains("1080", true) -> Qualities.P1080.value
-                        (res ?: "").contains("720") || u.contains("720", true) -> Qualities.P720.value
-                        (res ?: "").contains("480") || u.contains("480", true) -> Qualities.P480.value
-                        (res ?: "").contains("360") || u.contains("360", true) -> Qualities.P360.value
+                        (resRaw ?: "").contains("2160") || u.contains("2160", true) -> Qualities.P2160.value
+                        (resRaw ?: "").contains("1440") || u.contains("1440", true) -> Qualities.P1440.value
+                        (resRaw ?: "").contains("1080") || u.contains("1080", true) -> Qualities.P1080.value
+                        (resRaw ?: "").contains("720") || u.contains("720", true) -> Qualities.P720.value
+                        (resRaw ?: "").contains("480") || u.contains("480", true) -> Qualities.P480.value
+                        (resRaw ?: "").contains("360") || u.contains("360", true) -> Qualities.P360.value
                         else -> Qualities.Unknown.value
                     }
 
@@ -659,9 +654,68 @@ class MovieBox : MainAPI() {
                     )
                     found = true
                     dubFound = true
+                    added = true
                     if (captionStreamId == null && streamId != null) {
                         captionStreamId = streamId
-                        captionHeaders = headers
+                        captionHeaders = sourceHeaders
+                    }
+                }
+                return added
+            }
+
+            for ((curSe, curEp) in tryConfigs) {
+                // Host SPA harus themoviebox.org: host lama ditolak
+                // 403 invalid region.
+                val spaReferer = "$mainUrl/spa/videoPlayPage/movies/$detailPath?id=$dubId&type=/movie/detail&detailSe=$curSe&detailEp=$curEp&lang=en"
+                val headers = mapOf(
+                    "Accept" to "application/json",
+                    "User-Agent" to USER_AGENT,
+                    "X-Client-Info" to "{\"timezone\":\"Asia/Jakarta\"}",
+                    "X-Request-Lang" to "en",
+                    "X-Client-Token" to clientTimeToken(),
+                    "X-Vip-Restrict" to "0",
+                    "Referer" to spaReferer
+                )
+
+                // 1) Coba /subject/play dulu (filter video dummy "app upgrade" 23 detik)
+                val playRaw = runCatching {
+                    fetchWithFallback(
+                        "/wefeed-h5api-bff/subject/play?subjectId=$dubId&se=$curSe&ep=$curEp&detailPath=$detailPath&streamSignType=0",
+                        headers = headers,
+                        referer = spaReferer,
+                        timeout = 20L
+                    )
+                }.getOrDefault("")
+                val playData = (tryParseJson<Map<String, Any?>>(playRaw)?.get("data") as? Map<*, *>)
+                if (playData != null && (playData["hasResource"] as? Boolean == true)) {
+                    val streams = (playData["streams"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
+                        .map { it to ExtractorLinkType.VIDEO }
+                    val hls = (playData["hls"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
+                        .map { it to ExtractorLinkType.M3U8 }
+                    val dash = (playData["dash"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
+                        .map { it to ExtractorLinkType.DASH }
+                    val allPlay = streams + hls + dash
+                    if (allPlay.isNotEmpty()) emitItems(allPlay, headers)
+                }
+
+                // 2) Fallback utama saat /subject/play cuma kasih video dummy "app upgrade":
+                //    /wefeed-h5api-bff/subject/download masih mengembalikan MP4 penuh + subtitle inline.
+                if (!dubFound) {
+                    val dlRaw = runCatching {
+                        fetchWithFallback(
+                            "/wefeed-h5api-bff/subject/download?subjectId=$dubId&se=$curSe&ep=$curEp&detailPath=$detailPath",
+                            headers = headers,
+                            referer = spaReferer,
+                            timeout = 20L
+                        )
+                    }.getOrDefault("")
+                    val dlData = (tryParseJson<Map<String, Any?>>(dlRaw)?.get("data") as? Map<*, *>)
+                    if (dlData != null) {
+                        val downloads = (dlData["downloads"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
+                            .map { it to ExtractorLinkType.VIDEO }
+                        if (downloads.isNotEmpty()) emitItems(downloads, headers)
+                        val inlineCaps = (dlData["captions"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
+                        if (inlineCaps.isNotEmpty()) emitCaptions(inlineCaps)
                     }
                 }
 
@@ -669,26 +723,17 @@ class MovieBox : MainAPI() {
             }
 
             val capStreamId = captionStreamId
-            if (dubFound && capStreamId != null) {
+            if (dubFound && !inlineCaptionsAdded && capStreamId != null) {
                 try {
-                    val capRaw = app.get(
-                        "$apiBase/wefeed-h5api-bff/subject/caption?format=MP4&id=$capStreamId&subjectId=$dubId&detailPath=$detailPath",
-                        headers = captionHeaders ?: baseHeaders
-                    ).text
+                    val capRaw = fetchWithFallback(
+                        "/wefeed-h5api-bff/subject/caption?format=MP4&id=$capStreamId&subjectId=$dubId&detailPath=$detailPath",
+                        headers = captionHeaders ?: baseHeaders,
+                        timeout = 15L
+                    )
                     val capRoot = tryParseJson<Map<String, Any?>>(capRaw)
                     val capData = capRoot?.get("data") as? Map<*, *>
-                    val captions = (capData?.get("captions") as? List<*>)
-                        ?.mapNotNull { it as? Map<*, *> }
-                        ?.sortedByDescending { cap ->
-                            val lang = (cap["lanName"]?.toString() ?: cap["lan"]?.toString()).orEmpty().lowercase()
-                            lang.contains("indonesia") || lang == "id" || lang == "ind"
-                        }
-                    captions?.forEach { capMap ->
-                        val capUrl = capMap["url"]?.toString()?.takeIf { it.isNotBlank() } ?: return@forEach
-                        val capLang = capMap["lanName"]?.toString() ?: capMap["lan"]?.toString() ?: "Unknown"
-                        if (!seenCaptions.add("$capLang|$capUrl")) return@forEach
-                        subtitleCallback(newSubtitleFile(capLang, capUrl))
-                    }
+                    val captions = (capData?.get("captions") as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
+                    if (captions.isNotEmpty()) emitCaptions(captions)
                 } catch (_: Exception) {
                     // Caption gagal tidak boleh menggagalkan link yang sudah dapat.
                 }
