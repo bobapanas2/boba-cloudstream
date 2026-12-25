@@ -85,8 +85,7 @@ class MovieBox : MainAPI() {
         val headers = baseHeaders + mapOf(
             "Content-Type" to "application/json",
             "Authorization" to "",
-            "X-Request-Lang" to "en",
-            "X-Client-Token" to clientTimeToken()
+            "X-Request-Lang" to "en"
         )
         return fetchWithFallback(path, headers = headers, referer = "$mainUrl/", postJson = data, timeout = 20L)
     }
@@ -95,12 +94,16 @@ class MovieBox : MainAPI() {
         bearerToken?.let { return it }
         val headers = baseHeaders + mapOf(
             "Authorization" to "",
-            "X-Request-Lang" to "en",
-            "X-Client-Token" to clientTimeToken()
+            "X-Request-Lang" to "en"
         )
         for (host in mirrorHosts) {
             val ok = runCatching {
-                val resp = app.get("$host/wefeed-h5api-bff/home?host=themoviebox.org", headers = headers, referer = "$mainUrl/")
+                val resp = app.get(
+                    "$host/wefeed-h5api-bff/ranking-list/content?id=872031290915189720&page=1&perPage=1",
+                    headers = headers,
+                    referer = "$mainUrl/",
+                    timeout = 12L
+                )
                 val xUser = resp.headers["x-user"] ?: ""
                 val token = tryParseJson<Map<String, Any?>>(xUser)?.get("token")?.toString()
                 if (!token.isNullOrBlank()) {
@@ -116,8 +119,7 @@ class MovieBox : MainAPI() {
     private suspend fun apiGetWithToken(path: String): String {
         val headers = baseHeaders + mapOf(
             "Authorization" to "",
-            "X-Request-Lang" to "en",
-            "X-Client-Token" to clientTimeToken()
+            "X-Request-Lang" to "en"
         )
         return fetchWithFallback(path, headers = headers, referer = "$mainUrl/", timeout = 20L)
     }
@@ -237,8 +239,7 @@ class MovieBox : MainAPI() {
                 val headers = baseHeaders + mapOf(
                     "Content-Type" to "application/json",
                     "Authorization" to "Bearer $token",
-                    "X-Request-Lang" to "en",
-                    "X-Client-Token" to clientTimeToken()
+                    "X-Request-Lang" to "en"
                 )
                 val allItems = mutableListOf<Map<String, Any?>>()
                 var page = 1
@@ -623,7 +624,6 @@ class MovieBox : MainAPI() {
                     "User-Agent" to USER_AGENT,
                     "X-Client-Info" to "{\"timezone\":\"Asia/Jakarta\"}",
                     "X-Request-Lang" to "en",
-                    "X-Client-Token" to clientTimeToken(),
                     "X-Vip-Restrict" to "0",
                     "Referer" to spaReferer
                 )
