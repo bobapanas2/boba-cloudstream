@@ -16,7 +16,8 @@ import java.util.Locale
 
 class MovieBox : MainAPI() {
     override var mainUrl = "https://themoviebox.org"
-    private val apiBase = "https://h5-api.aoneroom.com"
+    private val apiBase: String
+        get() = MovieBoxSettings.apiBase(CommonActivity.activity)
 
     override var name = "MovieBox"
     override val hasMainPage = true
@@ -29,32 +30,8 @@ class MovieBox : MainAPI() {
     private var cachedHomeOps: List<Map<String, Any?>>? = null
     private var cachedHomeAt: Long = 0L
 
-    override val mainPage = mainPageOf(
-        "rank:872031290915189720" to "Trending",
-        "rank:4380734070238626200" to "K-Drama: New Release",
-        "rank:6528093688173053896" to "Trending Indonesia",
-        "home:Trending Movies" to "Trending Movies",
-        "home:Trending Drama" to "Trending Drama",
-        "home:Trending Indonesian Movies" to "Film Indonesia Trending",
-        "home:Trending Indonesian Drama" to "Drama Indonesia Trending",
-        "home:Trending C-Drama" to "Trending C-Drama",
-        "home:Thai-Drama" to "Thai-Drama",
-        "home:Trending Japanese Drama" to "Drama Jepang Trending",
-        "home:Trending Western" to "Trending Western",
-        "home:Into Animeverse" to "Animeverse",
-        "home:Trending Indo Dubbed" to "Dub Indonesia",
-        "home:Recently Added" to "Baru Ditambahkan",
-        "home:Free Now" to "Gratis Sekarang",
-        "home:Midnight Horror" to "Horror Malam",
-        "home:Indonesian Horror Stories" to "Horror Indonesia",
-        "home:Action & Crime" to "Action & Crime",
-        "home:100% LOVE" to "Romance & Love",
-        "home:Family Time" to "Family Time",
-        "home:Animated Flim" to "Animasi",
-        "home:Cyberpunk World" to "Sci-Fi & Cyberpunk",
-        "home:Monster & Titan" to "Monster & Titan",
-        "home:Hot Short TV" to "Short TV Populer"
-    )
+    override val mainPage: List<MainPageData>
+        get() = MovieBoxSettings.buildMainPage(CommonActivity.activity)
 
     private val baseHeaders = mapOf(
         "Accept" to "application/json",
