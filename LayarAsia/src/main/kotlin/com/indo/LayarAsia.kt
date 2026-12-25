@@ -30,14 +30,16 @@ class LayarAsia : MainAPI() {
 
     private val cfKiller = CloudflareKiller()
 
-    // Tanpa User-Agent kustom: cookie cf_clearance dari WebView
-    // CloudflareKiller terikat pada UA WebView perangkat, jadi UA
-    // desktop di sini membuat clearance tidak diakui dan challenge
-    // berulang tanpa katalog pernah terisi.
-    private val headers = mapOf(
-        "Referer" to "$mainUrl/",
-        "Accept-Language" to "id-ID,id;q=0.9,en;q=0.8"
-    )
+    private val defaultUa =
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
+
+    // Tanpa User-Agent kustom untuk host utama: cookie cf_clearance
+    // dari WebView terikat pada UA WebView perangkat.
+    private val headers
+        get() = mapOf(
+            "Referer" to "$mainUrl/",
+            "Accept-Language" to "id-ID,id;q=0.9,en;q=0.8"
+        )
 
     private fun isChallenge(html: String): Boolean {
         val lower = html.lowercase()
@@ -144,7 +146,12 @@ class LayarAsia : MainAPI() {
         val base = ensureMainUrl()
         val target = onMainHost(url)
         if (hostOf(target) != hostOf(base)) {
-            val res = app.get(target, headers = reqHeaders, timeout = 15L)
+            val extHeaders = if (reqHeaders.keys.any { it.equals("User-Agent", true) }) {
+                reqHeaders
+            } else {
+                reqHeaders + ("User-Agent" to defaultUa)
+            }
+            val res = app.get(target, headers = extHeaders, timeout = 18L)
             return res.code to res.text
         }
         val activity = com.lagradost.cloudstream3.CommonActivity.activity
@@ -204,7 +211,7 @@ class LayarAsia : MainAPI() {
                     target, headers = reqHeaders, interceptor = cfKiller, timeout = 30L
                 )
             }.getOrNull()
-            if (res != null && !isChallenge(res.text)) {
+            if (res != null && res.code in 200..399 && !isChallenge(res.text)) {
                 LayarAsiaVerify.harvestWebViewCookies(
                     activity,
                     base,
@@ -581,10 +588,18 @@ class LayarAsia : MainAPI() {
         }
 
         // 2. Mirror select options / tombol server alternatif
-        doc.select("select.mirror option, select[name='mirror'] option, [data-embed], [data-video]").forEach { opt ->
+        doc.select(
+            "select.mirror option, select[name='mirror'] option, " +
+                "[data-embed], [data-video], [data-player], [data-link], " +
+                ".player-options [data-src], .mirror-item[data-src], ul.server-list [data-url]"
+        ).forEach { opt ->
             val valStr = opt.attr("value")
                 .ifBlank { opt.attr("data-embed") }
                 .ifBlank { opt.attr("data-video") }
+                .ifBlank { opt.attr("data-player") }
+                .ifBlank { opt.attr("data-link") }
+                .ifBlank { opt.attr("data-url") }
+                .ifBlank { opt.attr("data-src") }
                 .trim()
             extractSrcFromOption(valStr)?.let { fixUrlNull(it) }?.let { iframes.add(it) }
         }
@@ -606,10 +621,11 @@ class LayarAsia : MainAPI() {
             }
         }
         val hostsTried = mutableListOf<String>()
+        val errors = mutableListOf<String>()
         for (src in uniqueIframes) {
             val h = hostOf(src).ifBlank { src.take(32) }
             hostsTried.add(h)
-            runCatching {
+            val attempt = runCatching {
                 val ok = when {
                     src.contains("byse") || src.contains("bysesukior") -> {
                         extractByse(src, subtitleCallback, counting)
@@ -636,11 +652,16 @@ class LayarAsia : MainAPI() {
                     }
                 }
             }
+            attempt.exceptionOrNull()?.let { e ->
+                errors.add("$h: ${e.message ?: e.javaClass.simpleName}")
+            }
         }
 
         if (!foundAny) {
+            val errSuffix = errors.takeIf { it.isNotEmpty() }?.joinToString("; ")
             throw ErrorLoadingException(
-                "Tautan LayarAsia gagal diambil dari server (${hostsTried.distinct().joinToString(", ")})."
+                "Tautan LayarAsia gagal diambil dari server (${hostsTried.distinct().joinToString(", ")})" +
+                    (errSuffix?.let { " [$it]" } ?: ".")
             )
         }
         return true
@@ -648,16 +669,29 @@ class LayarAsia : MainAPI() {
 
     private fun extractSrcFromOption(valStr: String): String? {
         if (valStr.isBlank()) return null
-        val cleaned = valStr.replace("&amp;", "&").trim()
+        val cleaned = valStr
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#039;", "'")
+            .replace("&#39;", "'")
+            .trim()
         val directMatch = Regex("""src\s*=\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE).find(cleaned)?.groupValues?.getOrNull(1)
             ?: if (cleaned.startsWith("http") || cleaned.startsWith("//")) cleaned else null
         if (!directMatch.isNullOrBlank()) return directMatch.trim()
 
         return try {
-            val decoded = String(android.util.Base64.decode(cleaned, android.util.Base64.DEFAULT), Charsets.UTF_8)
+            val b64 = cleaned.replace('-', '+').replace('_', '/')
+            val padded = b64 + "=".repeat((4 - b64.length % 4) % 4)
+            val decoded = String(android.util.Base64.decode(padded, android.util.Base64.DEFAULT), Charsets.UTF_8)
                 .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .trim()
             Regex("""src\s*=\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE).find(decoded)?.groupValues?.getOrNull(1)?.trim()
-                ?: if (decoded.startsWith("http") || decoded.startsWith("//")) decoded.trim() else null
+                ?: if (decoded.startsWith("http") || decoded.startsWith("//")) decoded else null
         } catch (_: Exception) {
             null
         }
@@ -837,17 +871,31 @@ class LayarAsia : MainAPI() {
         return try {
             val domain = Regex("""https?://([^/]+)""").find(embedUrl)?.groupValues?.getOrNull(1) ?: return false
             val code = Regex("""/e/([a-zA-Z0-9_-]+)""").find(embedUrl)?.groupValues?.getOrNull(1) ?: return false
-            val apiUrl = "https://$domain/api/videos/$code/"
-
-            val resp = fetchText(
-                apiUrl,
-                mapOf(
-                    "Referer" to embedUrl,
-                    "Accept" to "application/json, text/plain, */*"
-                )
-            ).trim()
-
-            val json = JSONObject(resp)
+            val candidates = listOf(
+                "https://$domain/api/videos/$code/",
+                "https://$domain/api/videos/$code",
+                "https://$domain/api/videos/$code/playback"
+            )
+            var json: JSONObject? = null
+            for (apiUrl in candidates) {
+                val resp = runCatching {
+                    fetchText(
+                        apiUrl,
+                        mapOf(
+                            "Referer" to embedUrl,
+                            "Origin" to "https://$domain",
+                            "User-Agent" to defaultUa,
+                            "Accept" to "application/json, text/plain, */*"
+                        )
+                    ).trim()
+                }.getOrNull().orEmpty()
+                val parsed = runCatching { JSONObject(resp) }.getOrNull()
+                if (parsed?.optJSONObject("playback") != null) {
+                    json = parsed
+                    break
+                }
+            }
+            if (json == null) return false
             val playback = json.optJSONObject("playback") ?: return false
             val ivStr = playback.optString("iv").ifBlank { return false }
             val payloadStr = playback.optString("payload").ifBlank { return false }
@@ -1026,17 +1074,28 @@ class LayarAsia : MainAPI() {
             extractAbyssSubtitles(enc, subtitleCallback)
 
             val jsonPayload = JSONObject().put("text", enc).toString()
-            val decRes = app.post(
-                "https://enc-dec.app/api/dec-abyss",
-                headers = mapOf(
-                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-                    "Content-Type" to "application/json",
-                    "Origin" to "https://playhydrax.com",
-                    "Referer" to "https://playhydrax.com/"
-                ),
-                json = JsonAsString(jsonPayload),
-                timeout = 20L
-            ).text
+            var decRes = ""
+            repeat(2) { attempt ->
+                if (decRes.contains("\"sources\"")) return@repeat
+                val res = runCatching {
+                    app.post(
+                        "https://enc-dec.app/api/dec-abyss",
+                        headers = mapOf(
+                            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
+                            "Content-Type" to "application/json",
+                            "Origin" to "https://playhydrax.com",
+                            "Referer" to "https://playhydrax.com/"
+                        ),
+                        json = JsonAsString(jsonPayload),
+                        timeout = 20L
+                    ).text
+                }.getOrNull().orEmpty()
+                if (res.isNotBlank()) decRes = res
+                if (attempt == 0 && !decRes.contains("\"sources\"")) {
+                    kotlinx.coroutines.delay(800L)
+                }
+            }
+            if (decRes.isBlank()) return false
 
             val decJson = JSONObject(decRes)
             val result = decJson.optJSONObject("result") ?: return false

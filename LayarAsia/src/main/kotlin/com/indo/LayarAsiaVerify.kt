@@ -2,13 +2,18 @@ package com.indo
 
 import android.app.AlertDialog
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -17,6 +22,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import org.jsoup.Jsoup
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -111,6 +117,32 @@ object LayarAsiaVerify {
         }
     }
 
+    private fun extractCookieValue(raw: String?, name: String): String? {
+        raw?.split(';')?.forEach { part ->
+            val kv = part.trim().split('=', limit = 2)
+            if (kv.size == 2 && kv[0].trim().equals(name, true)) {
+                return kv[1].trim()
+            }
+        }
+        return null
+    }
+
+    private fun collectCookies(urls: List<String>): String {
+        val cm = CookieManager.getInstance()
+        runCatching { cm.flush() }
+        val merged = LinkedHashMap<String, String>()
+        for (u in urls.distinct()) {
+            val raw = runCatching { cm.getCookie(u).orEmpty() }.getOrDefault("")
+            for (part in raw.split(';')) {
+                val kv = part.trim().split('=', limit = 2)
+                if (kv.size == 2 && kv[0].isNotBlank() && kv[1].isNotBlank()) {
+                    merged[kv[0].trim()] = kv[1].trim()
+                }
+            }
+        }
+        return merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
     /**
      * Panen cookie WebView (sesudah killer berhasil) hanya bila
      * belum ada cookie manual atau cookie lama memang sudah ditolak.
@@ -119,8 +151,9 @@ object LayarAsiaVerify {
         if (context == null) return
         try {
             if (!overwriteExisting && saved(context) != null) return
-            val cookies = CookieManager.getInstance().getCookie(host)
-            if (!cookies.isNullOrBlank() && cookies.contains("cf_clearance")) {
+            val cookies = collectCookies(listOf(host, "${host.trimEnd('/')}/", "https://layar.asia"))
+            val cfVal = extractCookieValue(cookies, "cf_clearance")
+            if (!cookies.isBlank() && cfVal != null && cfVal.length >= 20) {
                 save(context, cookies, WebSettings.getDefaultUserAgent(context), host)
             }
         } catch (_: Exception) {
@@ -149,11 +182,22 @@ object LayarAsiaVerify {
         try {
             // Hanya cookie host LayarAsia; removeAllCookies akan ikut
             // menghapus sesi login plugin lain di WebView yang sama.
-            val host = savedHost ?: "https://server-2.layar.asia"
-            CookieManager.getInstance().setCookie(
-                host, "cf_clearance=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/"
-            )
-            CookieManager.getInstance().flush()
+            val cm = CookieManager.getInstance()
+            val hosts = listOfNotNull(
+                savedHost,
+                "https://server-2.layar.asia",
+                "https://layar.asia"
+            ).distinct()
+            for (h in hosts) {
+                val raw = runCatching { cm.getCookie(h).orEmpty() }.getOrDefault("")
+                for (part in raw.split(';')) {
+                    val name = part.substringBefore('=').trim()
+                    if (name.isNotBlank()) {
+                        cm.setCookie(h, "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/")
+                    }
+                }
+            }
+            cm.flush()
         } catch (_: Exception) {
         }
     }
@@ -196,7 +240,7 @@ object LayarAsiaVerify {
         }
     }
 
-    /** Tes langsung apakah cookie verifikasi saat ini masih diterima server. */
+    /** Tes langsung apakah cookie verifikasi saat ini masih diterima server dan mengembalikan katalog. */
     private fun checkCookieHealth(context: Context, mainUrl: String, onResult: (String) -> Unit) {
         val pair = saved(context)
         if (pair == null) {
@@ -206,15 +250,16 @@ object LayarAsiaVerify {
         val handler = Handler(Looper.getMainLooper())
         Thread {
             val started = System.currentTimeMillis()
+            val base = mainUrl.trimEnd('/')
             val result = try {
-                val conn = (URL("${mainUrl.trimEnd('/')}/").openConnection() as HttpURLConnection).apply {
+                val conn = (URL("$base/series/?order=update").openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     instanceFollowRedirects = true
                     connectTimeout = 10_000
                     readTimeout = 10_000
                     setRequestProperty("Cookie", pair.first)
                     setRequestProperty("User-Agent", pair.second)
-                    setRequestProperty("Referer", "${mainUrl.trimEnd('/')}/")
+                    setRequestProperty("Referer", "$base/")
                     setRequestProperty("Accept", "text/html,application/xhtml+xml")
                 }
                 val code = conn.responseCode
@@ -231,17 +276,20 @@ object LayarAsiaVerify {
                     lower.contains("attention required")
                 when {
                     code == 200 && !isChallenge -> {
+                        val cards = runCatching {
+                            Jsoup.parse(body).select("article.bs, .listupd article, .film-item").size
+                        }.getOrDefault(0)
                         val kb = body.length / 1024
-                        "Tes kesehatan: SEHAT (HTTP 200, ${kb} KB, ${elapsed} ms). Cookie masih diterima server."
+                        "Tes kesehatan: SEHAT (HTTP 200, $cards judul terdeteksi, $kb KB, $elapsed ms). Cookie masih diterima server."
                     }
                     isChallenge || code == 403 ->
-                        "Tes kesehatan: KEDALUWARSA / CHALLENGE (HTTP $code, ${elapsed} ms). Silakan centang ulang verifikasi Cloudflare."
+                        "Tes kesehatan: KEDALUWARSA / CHALLENGE (HTTP $code, $elapsed ms). Silakan centang ulang verifikasi Cloudflare."
                     else ->
-                        "Tes kesehatan: BERMASALAH (HTTP $code, ${elapsed} ms). Coba centang ulang bila katalog kosong."
+                        "Tes kesehatan: BERMASALAH (HTTP $code, $elapsed ms). Coba centang ulang bila katalog kosong."
                 }
             } catch (e: Exception) {
                 val elapsed = System.currentTimeMillis() - started
-                "Tes kesehatan: GAGAL TERHUBUNG (${e.message ?: "timeout"}, ${elapsed} ms)."
+                "Tes kesehatan: GAGAL TERHUBUNG (${e.message ?: "timeout"}, $elapsed ms)."
             }
             handler.post { onResult(result) }
         }.start()
@@ -308,11 +356,51 @@ object LayarAsiaVerify {
         dialog.show()
     }
 
+    private fun isAllowedVerifyHost(uri: Uri?): Boolean {
+        val scheme = uri?.scheme?.lowercase().orEmpty()
+        if (scheme != "http" && scheme != "https") return false
+        val host = uri?.host?.lowercase().orEmpty()
+        return host == "layar.asia" ||
+            host.endsWith(".layar.asia") ||
+            host == "layarasia.site" ||
+            host.endsWith(".layarasia.site") ||
+            host == "challenges.cloudflare.com" ||
+            host.endsWith(".cloudflare.com")
+    }
+
     private fun openWebView(context: Context, mainUrl: String) {
         val webView = WebView(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            webViewClient = WebViewClient()
+            settings.javaScriptCanOpenWindowsAutomatically = false
+            settings.setSupportMultipleWindows(true)
+            settings.builtInZoomControls = true
+            settings.displayZoomControls = false
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    return !isAllowedVerifyHost(request?.url)
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                    val uri = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    return !isAllowedVerifyHost(uri)
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    runCatching { CookieManager.getInstance().flush() }
+                }
+            }
+            // Blokir popup / redirect iklan agar verifikasi Cloudflare tetap di layarasia.
+            webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: Message?
+                ): Boolean = false
+            }
             isFocusable = true
             isFocusableInTouchMode = true
             setOnTouchListener { v, event ->
@@ -329,47 +417,65 @@ object LayarAsiaVerify {
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
-        val desiredHeight = (context.resources.displayMetrics.heightPixels * 0.62f).toInt()
-        val container = FrameLayout(context).apply {
+        val navBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(
+                Button(context).apply {
+                    text = "←"
+                    setOnClickListener { if (webView.canGoBack()) webView.goBack() }
+                },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            addView(
+                Button(context).apply {
+                    text = "→"
+                    setOnClickListener { if (webView.canGoForward()) webView.goForward() }
+                },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            addView(
+                Button(context).apply {
+                    text = "↻"
+                    setOnClickListener { webView.reload() }
+                },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            addView(
+                Button(context).apply {
+                    text = "Beranda"
+                    setOnClickListener { webView.loadUrl(mainUrl) }
+                },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f)
+            )
+        }
+
+        val desiredHeight = (context.resources.displayMetrics.heightPixels * 0.58f).toInt()
+        val webFrame = FrameLayout(context).apply {
             addView(
                 webView,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    desiredHeight
-                )
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, desiredHeight)
             )
+        }
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(navBar)
+            addView(webFrame)
         }
 
         val dialog = AlertDialog.Builder(context)
             .setTitle("Selesaikan verifikasi, tunggu katalog muncul")
             .setView(container)
-            .setPositiveButton("Simpan verifikasi") { _, _ ->
-                // Seluruh cookie host akhir WebView (sesudah redirect
-                // verifikasi), bukan cf_clearance saja.
-                val finalUrl = webView.url?.ifBlank { null } ?: mainUrl
-                val cookies = CookieManager.getInstance().getCookie(finalUrl)
-                    ?.takeIf { it.contains("cf_clearance") }
-                    ?: CookieManager.getInstance().getCookie(mainUrl)
-                if (!cookies.isNullOrBlank() && cookies.contains("cf_clearance")) {
-                    val origin = Regex("""https?://[^/]+""").find(finalUrl)?.value
-                        ?: mainUrl
-                    save(context, cookies, ua, origin)
-                    CookieManager.getInstance().flush()
-                    Toast.makeText(
-                        context,
-                        "Verifikasi tersimpan. Buka lagi LayarAsia.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                } else {
-                    Toast.makeText(
-                        context,
-                        "Cookie verifikasi belum terbit. Selesaikan centangnya dan tunggu katalog situs muncul, lalu coba lagi.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
+            .setPositiveButton("Simpan verifikasi", null)
             .setNegativeButton("Batal", null)
             .create()
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP && webView.canGoBack()) {
+                webView.goBack()
+                true
+            } else {
+                false
+            }
+        }
         dialog.setOnDismissListener { webView.destroy() }
         dialog.show()
         dialog.window?.let { win ->
@@ -379,6 +485,30 @@ object LayarAsiaVerify {
             )
             @Suppress("DEPRECATION")
             win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+            val finalUrl = webView.url?.ifBlank { null } ?: mainUrl
+            val origin = Regex("""https?://[^/]+""").find(finalUrl)?.value?.takeIf {
+                isAllowedVerifyHost(runCatching { Uri.parse(it) }.getOrNull())
+            } ?: mainUrl
+            val cookies = collectCookies(listOf(finalUrl, origin, mainUrl, "https://server-2.layar.asia", "https://layar.asia"))
+            val cfVal = extractCookieValue(cookies, "cf_clearance")
+            if (!cookies.isBlank() && cfVal != null && cfVal.length >= 20) {
+                save(context, cookies, ua, origin)
+                runCatching { CookieManager.getInstance().flush() }
+                Toast.makeText(
+                    context,
+                    "Verifikasi tersimpan! Buka lagi LayarAsia.",
+                    Toast.LENGTH_LONG
+                ).show()
+                dialog.dismiss()
+            } else {
+                Toast.makeText(
+                    context,
+                    "Cookie verifikasi belum terbit. Selesaikan centangnya dan tunggu katalog situs muncul, lalu tekan Simpan lagi.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
         webView.loadUrl(mainUrl)
     }
