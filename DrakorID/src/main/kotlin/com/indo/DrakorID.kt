@@ -247,8 +247,12 @@ class DrakorID : MainAPI() {
                 score?.let { this.score = Score.from10(it) }
             }
         }
-        val tmdbHints = doc.select(".spe span").map { it.text().trim() }
-            .filter { it.contains("Negara", true) || it.contains("Country", true) || it.contains("Network", true) }
+        val tmdbHints = (doc.select(".spe span").map { it.text().trim() }
+            .filter { it.contains("Negara", true) || it.contains("Country", true) || it.contains("Network", true) } +
+            listOfNotNull(
+                doc.selectFirst("meta[name='description']")?.attr("content"),
+                doc.selectFirst("meta[property='og:description']")?.attr("content")
+            )).filter { it.isNotBlank() }
         TmdbHelper.enrich(response, isMovie = !isSeries, hints = tmdbHints)
         return response
     }

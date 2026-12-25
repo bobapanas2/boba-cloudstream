@@ -246,7 +246,9 @@ class DrakorIDTop : MainAPI() {
         val tmdbHints = listOfNotNull(
             metaValue("Country"),
             metaValue("Negara"),
-            metaValue("Network")
+            metaValue("Network"),
+            doc.selectFirst("meta[name='description']")?.attr("content"),
+            doc.selectFirst("meta[property='og:description']")?.attr("content")
         )
         TmdbHelper.enrich(response, isMovie = !isSeries, hints = tmdbHints)
         return response

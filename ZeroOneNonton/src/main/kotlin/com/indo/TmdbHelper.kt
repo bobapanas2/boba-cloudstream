@@ -243,21 +243,27 @@ object TmdbHelper {
     // Family Matters Korea (Coupang) vs Family Matters Kuwait.
     private fun originHint(hints: List<String>): String? {
         val text = hints.joinToString(" ").lowercase()
-            .replace(Regex("""(?:dubbing|sub(?:title)?)\s+(?:indonesia|indo|malay|malaysia|english|inggris)"""), " ")
+            .replace(Regex("""(?:dubbing|sulih\s+suara|bahasa|teks|sub(?:title)?)\s+(?:indonesia|indo|malay|malaysia|english|inggris)"""), " ")
             .replace(Regex("""(?:indo|malay)\s+(?:dub|sub)"""), " ")
-        val map = listOf(
-            "south korea" to "KR", "korea selatan" to "KR", "drama serial korea" to "KR",
-            "serial korea" to "KR", "drama korea" to "KR", "drakor" to "KR",
-            "k-drama" to "KR", "kdrama" to "KR", "coupang" to "KR",
-            "kuwait" to "KW", "japan" to "JP", "jepang" to "JP", "j-drama" to "JP",
-            "china" to "CN", "tiongkok" to "CN", "chinese" to "CN", "mandarin" to "CN", "c-drama" to "CN",
-            "thailand" to "TH", "thai" to "TH",
-            "indonesia" to "ID", "united states" to "US", "amerika" to "US",
-            "united kingdom" to "GB", "philippines" to "PH", "filipina" to "PH",
-            "india" to "IN", "taiwan" to "TW", "hong kong" to "HK",
-            "malaysia" to "MY", "vietnam" to "VN", "turkey" to "TR", "turki" to "TR"
+            .replace(Regex("""\bsub\s+id\b"""), " ")
+        val rules = listOf(
+            Regex("""\b(?:south\s+korea|korea\s+selatan|drama\s+serial\s+korea|serial\s+korea|drama\s+korea|drakor|k-?drama|korean|korea|coupang|ocn|tvn|jtbc|sbs|kbs|mbc|tving|wavve|ena)\b""") to "KR",
+            Regex("""\bkuwait\b""") to "KW",
+            Regex("""\b(?:japan|japanese|jepang|j-?drama)\b""") to "JP",
+            Regex("""\b(?:china|tiongkok|chinese|mandarin|c-?drama)\b""") to "CN",
+            Regex("""\b(?:thailand|thai)\b""") to "TH",
+            Regex("""\bindonesia\b""") to "ID",
+            Regex("""\b(?:united\s+states|amerika)\b""") to "US",
+            Regex("""\bunited\s+kingdom\b""") to "GB",
+            Regex("""\b(?:philippines|filipina)\b""") to "PH",
+            Regex("""\bindia\b""") to "IN",
+            Regex("""\btaiwan\b""") to "TW",
+            Regex("""\bhong\s+kong\b""") to "HK",
+            Regex("""\bmalaysia\b""") to "MY",
+            Regex("""\bvietnam\b""") to "VN",
+            Regex("""\b(?:turkey|turki)\b""") to "TR"
         )
-        return map.firstOrNull { it.first in text }?.second
+        return rules.firstOrNull { it.first.containsMatchIn(text) }?.second
     }
 
     suspend fun getMetadata(
@@ -338,8 +344,27 @@ object TmdbHelper {
         if (requireSeason && !seasonMatched) return null
         // Cari di en-US dulu (di id-ID, judul Asia sering dikembalikan
         // dalam aksara Hangul/Hanzi/Thai sehingga gagal dicocokkan ketat),
-        // lalu id-ID sebagai cadangan judul Indonesia.
+        // lalu id-ID sebagai cadangan judul Indonesia. Bila en-US sudah
+        // menemukan >= 2 kandidat judul-persis yang ambigu (mis. "Tunnel"
+        // Korea 2017 vs Indonesia 2019), jangan jatuh ke id-ID supaya
+        // judul asing tidak tertukar dengan judul lokal.
+        fun exactCount(arr: JSONArray?): Int {
+            if (arr == null) return 0
+            var count = 0
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                if (!originMatch(item.optJSONArray("origin_country"), originHint)) continue
+                val names = listOfNotNull(
+                    item.str("title"), item.str("name"),
+                    item.str("original_title"), item.str("original_name")
+                )
+                if (names.any { normalize(it).isNotBlank() && normalize(it) == wanted }) count++
+            }
+            return count
+        }
+        var ambiguousInEn = false
         for (language in if (candidate == null) listOf("en-US", "id-ID") else emptyList()) {
+            if (language == "id-ID" && ambiguousInEn) break
             val yearParam = if (year != null) {
                 if (isMovie) "&year=$year" else "&first_air_date_year=$year"
             } else ""
@@ -350,6 +375,7 @@ object TmdbHelper {
             val results = JSONObject(searchResp.text).optJSONArray("results")
             candidate = pickStrict(results, wanted, year, isMovie, originHint)
             if (candidate != null) break
+            if (language == "en-US" && exactCount(results) >= 2) ambiguousInEn = true
             // Tahun situs kadang tahun musim/posting; coba sekali tanpa
             // filter tahun, tapi pencocokan ketat tetap berlaku penuh.
             if (year != null) {
@@ -360,6 +386,7 @@ object TmdbHelper {
                 val noYearResults = JSONObject(noYearResp.text).optJSONArray("results")
                 candidate = pickStrict(noYearResults, wanted, year, isMovie, originHint)
                 if (candidate != null) break
+                if (language == "en-US" && exactCount(noYearResults) >= 2) ambiguousInEn = true
             }
         }
         val first = candidate ?: return null

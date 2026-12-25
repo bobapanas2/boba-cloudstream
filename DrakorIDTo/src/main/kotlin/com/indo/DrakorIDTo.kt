@@ -211,12 +211,25 @@ class DrakorIDTo : MainAPI() {
             .take(12)
 
         val isSeries = mTipe == 2 || epNumbers.size > 1
-        val hints = listOfNotNull(
-            if (rawTitle.contains("Korea", true)) "South Korea" else null,
-            if (rawTitle.contains("China", true)) "China" else null,
-            if (rawTitle.contains("Jepang", true)) "Japan" else null,
-            if (rawTitle.contains("Thailand", true)) "Thailand" else null
+        val metaText = listOfNotNull(
+            rawTitle,
+            doc.selectFirst("meta[name='description']")?.attr("content"),
+            doc.selectFirst("meta[property='og:description']")?.attr("content"),
+            doc.selectFirst("meta[name='keywords']")?.attr("content")
+        ).joinToString(" ")
+        val explicitHints = listOfNotNull(
+            if (metaText.contains("Korea", true) || metaText.contains("Drakor", true)) "South Korea" else null,
+            if (metaText.contains("China", true) || metaText.contains("Tiongkok", true) || metaText.contains("Mandarin", true)) "China" else null,
+            if (metaText.contains("Jepang", true) || metaText.contains("Japan", true)) "Japan" else null,
+            if (metaText.contains("Thailand", true) || metaText.contains("Thai", true)) "Thailand" else null,
+            if (metaText.contains("Taiwan", true)) "Taiwan" else null,
+            if (metaText.contains("Hong Kong", true)) "Hong Kong" else null,
+            if (metaText.contains("Filipina", true) || metaText.contains("Philippines", true)) "Philippines" else null
         )
+        // Situs drakorid.to adalah situs drama Korea utama: bila tidak
+        // ada negara lain yang disebutkan, beri default "South Korea"
+        // supaya judul kembar (mis. Tunnel KR 2017 vs Tunnel ID 2019) tepat.
+        val hints = explicitHints.ifEmpty { listOf("South Korea") }
 
         val response = if (isSeries) {
             val numbers = epNumbers.ifEmpty { listOf(1) }
