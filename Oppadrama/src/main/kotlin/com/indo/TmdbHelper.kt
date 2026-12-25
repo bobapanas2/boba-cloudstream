@@ -2,6 +2,8 @@ package com.indo
 
 import com.lagradost.cloudstream3.Actor
 import com.lagradost.cloudstream3.ActorData
+import com.lagradost.cloudstream3.AnimeLoadResponse
+import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MovieSearchResponse
 import com.lagradost.cloudstream3.TvSeriesSearchResponse
@@ -142,7 +144,16 @@ object TmdbHelper {
                 ) {
                     response.episodes.forEach { it.season = ms }
                 }
-                enrichEpisodes(response, meta.tmdbId)
+                enrichEpisodeList(response.episodes, meta.tmdbId)
+            } else if (!isMovie && response is AnimeLoadResponse) {
+                val ms = meta.matchedSeason
+                for (epList in response.episodes.values) {
+                    if (epList.isEmpty()) continue
+                    if (ms != null && ms >= 2 && epList.all { (it.season ?: 1) == 1 }) {
+                        epList.forEach { it.season = ms }
+                    }
+                    enrichEpisodeList(epList, meta.tmdbId)
+                }
             }
         } catch (_: Exception) {
             // Metadata tambahan tidak boleh menggagalkan load.
@@ -231,11 +242,11 @@ object TmdbHelper {
      * TMDB menggantikan punya situs; ragu/beda nomor tidak ditempel.
      * Satu request per season, di-cache per series.
      */
-    private suspend fun enrichEpisodes(response: TvSeriesLoadResponse, tmdbId: Int) {
-        val seasons = response.episodes.map { it.season ?: 1 }.distinct()
+    private suspend fun enrichEpisodeList(episodes: List<Episode>, tmdbId: Int) {
+        val seasons = episodes.map { it.season ?: 1 }.distinct()
         for (season in seasons) {
             val byNumber = seasonEpisodes(tmdbId, season) ?: continue
-            for (ep in response.episodes) {
+            for (ep in episodes) {
                 if ((ep.season ?: 1) != season) continue
                 val num = ep.episode ?: continue
                 val tmdbEp = byNumber[num] ?: continue
