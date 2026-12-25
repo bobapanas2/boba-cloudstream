@@ -107,9 +107,15 @@ class Nomat : MainAPI() {
     }
 
     private fun bgUrlOf(element: Element?): String? {
-        val style = element?.attr("style").orEmpty()
+        if (element == null) return null
+        val style = element.attr("style").ifBlank { element.attr("data-style") }
         val raw = Regex("""url\(\s*['"]?([^'")]+)['"]?\s*\)""", RegexOption.IGNORE_CASE)
-            .find(style)?.groupValues?.getOrNull(1)?.trim() ?: return null
+            .find(style)?.groupValues?.getOrNull(1)?.trim()
+            ?: element.attr("data-bg").trim().ifBlank { null }
+            ?: element.selectFirst("img")?.let { img ->
+                img.attr("data-src").ifBlank { img.attr("data-lazy-src") }.ifBlank { img.attr("src") }
+            }?.trim()?.ifBlank { null }
+            ?: return null
         return fixUrlNull(raw)
             ?.replace(Regex("""(themoviedb\.org/t/p/)w\d+(?:_and_h\d+_face)?/"""), "${'$'}1w500/")
     }
@@ -127,18 +133,21 @@ class Nomat : MainAPI() {
     private fun toSearchResponse(linkEl: Element): SearchResponse? {
         val item = linkEl.selectFirst(".item") ?: return null
         val href = fixUrlNull(linkEl.attr("href")) ?: return null
-        if (!href.startsWith(mainUrl)) return null
-        val rawTitle = item.selectFirst(".title")?.text()?.trim()?.ifBlank { null } ?: return null
+        if (!href.contains("nomat", ignoreCase = true) && !href.contains("/play/", ignoreCase = true)) return null
+        val rawTitle = item.selectFirst(".title")?.text()?.trim()?.ifBlank { null }
+            ?: linkEl.attr("title").trim().ifBlank { null }
+            ?: return null
         val title = cleanTitle(rawTitle)
         if (title.isBlank()) return null
-        val poster = bgUrlOf(item.selectFirst(".poster"))
+        val poster = bgUrlOf(item.selectFirst(".poster")) ?: bgUrlOf(item)
         val score = item.selectFirst(".rtg")?.text()?.let {
             Regex("""(\d+(?:\.\d+)?)""").find(it)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
         }
         val year = yearOf(rawTitle)
         val quality = item.selectFirst(".qual")?.text()?.trim()?.ifBlank { null }
-        val isSeries = Regex("""\bseason\s*\d+\b""", RegexOption.IGNORE_CASE).containsMatchIn(rawTitle) ||
-            href.contains("-season-", ignoreCase = true)
+        val isSeries = Regex("""\b(?:season\s*\d+|s0*\d{1,2}|episode\s*\d+|serial)\b""", RegexOption.IGNORE_CASE).containsMatchIn(rawTitle) ||
+            href.contains("-season-", ignoreCase = true) ||
+            href.contains("/serial-tv/", ignoreCase = true)
 
         return if (isSeries) {
             newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
@@ -164,7 +173,10 @@ class Nomat : MainAPI() {
             ?: doc.selectFirst("meta[property='og:image']")?.attr("content")?.let { fixUrlNull(it) }
         val plot = doc.selectFirst(".video-synopsis")?.text()?.trim()
             ?.replace(Regex("""^Sinopsis\s*:\s*""", RegexOption.IGNORE_CASE), "")
-            ?.ifBlank { null }
+            ?.takeIf { text ->
+                val low = text.lowercase()
+                text.length >= 20 && !low.contains("nonton film sub indo") && !low.contains("streaming gratis di nomat")
+            }
         val tags = doc.select(".video-genre a").map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
         val countries = doc.select(".video-country a").map { it.text().trim() }.filter { it.isNotBlank() }
         val actors = doc.select(".video-actor a").map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
@@ -181,14 +193,14 @@ class Nomat : MainAPI() {
             .distinctBy { it.url }
             .filterNot { it.url.trimEnd('/') == url.trimEnd('/') }
 
-        val season = Regex("""\bseason\s*(\d+)\b""", RegexOption.IGNORE_CASE)
+        val season = Regex("""(?:\bseason\s*|\bs0*)(\d{1,2})\b""", RegexOption.IGNORE_CASE)
             .find(rawTitle)?.groupValues?.get(1)?.toIntOrNull() ?: 1
 
         // Cek tautan episode di .video-episodes bila halaman adalah serial TV.
         val epLinks = doc.select(".video-episodes a[href]")
             .mapNotNull { el ->
                 val href = fixUrlNull(el.attr("href")) ?: return@mapNotNull null
-                if (!href.contains("nontonhemat.link") && !href.contains("/play/")) return@mapNotNull null
+                if (!href.contains("nontonhemat", true) && !href.contains("/play/", true)) return@mapNotNull null
                 val epNum = Regex("""(\d+)""").find(el.text().trim())?.groupValues?.get(1)?.toIntOrNull()
                 Pair(href, epNum)
             }
@@ -196,11 +208,14 @@ class Nomat : MainAPI() {
             .sortedBy { it.second ?: 0 }
 
         val isSeries = epLinks.isNotEmpty() ||
-            Regex("""\bseason\s*\d+\b""", RegexOption.IGNORE_CASE).containsMatchIn(rawTitle) ||
+            Regex("""\b(?:season\s*\d+|s0*\d{1,2}|serial)\b""", RegexOption.IGNORE_CASE).containsMatchIn(rawTitle) ||
             url.contains("-season-", ignoreCase = true)
 
-        val playerDataUrl = doc.selectFirst(".video-player a[href*='nontonhemat.link']")
-            ?.attr("href")?.let { fixUrlNull(it) } ?: url
+        val playerDataUrl = doc.selectFirst(".video-player a[href*='nontonhemat']")
+            ?.attr("href")?.let { fixUrlNull(it) }
+            ?: doc.selectFirst(".video-player iframe[src], .video-player iframe[data-src]")
+                ?.let { fixUrlNull(it.attr("src").ifBlank { it.attr("data-src") }) }
+            ?: url
 
         val response = if (isSeries) {
             val episodes = if (epLinks.isNotEmpty()) {
@@ -243,7 +258,7 @@ class Nomat : MainAPI() {
                 score?.let { this.score = Score.from10(it) }
             }
         }
-        TmdbHelper.enrich(response, isMovie = !isSeries, hints = countries)
+        TmdbHelper.enrich(response, isMovie = !isSeries, hints = countries + tags)
         return response
     }
 
@@ -256,6 +271,26 @@ class Nomat : MainAPI() {
         return total.takeIf { it > 0 }
     }
 
+    private fun decodeEmbedAttr(raw: String): String {
+        val cleaned = raw.trim()
+            .replace("&amp;", "&")
+            .replace("&#038;", "&")
+        if (cleaned.startsWith("http://", true) || cleaned.startsWith("https://", true)) return cleaned
+        if (cleaned.startsWith("//")) return "https:$cleaned"
+        val urlSafe = cleaned.replace('-', '+').replace('_', '/')
+        val pad = (4 - urlSafe.length % 4) % 4
+        val padded = urlSafe + "=".repeat(pad)
+        return runCatching {
+            val decoded = String(Base64.decode(padded, Base64.DEFAULT), Charsets.UTF_8).trim()
+                .replace("&amp;", "&")
+            when {
+                decoded.startsWith("http://", true) || decoded.startsWith("https://", true) -> decoded
+                decoded.startsWith("//") -> "https:$decoded"
+                else -> cleaned
+            }
+        }.getOrDefault(cleaned)
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -263,38 +298,53 @@ class Nomat : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val playerUrl = when {
-            data.contains("nontonhemat.link") -> data
+            data.contains("nontonhemat", true) -> data
             else -> {
                 val fromPage = runCatching {
-                    fetchDoc(data).selectFirst(".video-player a[href*='nontonhemat.link']")?.attr("href")
+                    val d = fetchDoc(data)
+                    d.selectFirst(".video-player a[href*='nontonhemat']")?.attr("href")
+                        ?: d.selectFirst(".video-player iframe[src], .video-player iframe[data-src]")
+                            ?.let { it.attr("src").ifBlank { it.attr("data-src") } }
                 }.getOrNull()
                 if (!fromPage.isNullOrBlank()) {
-                    fromPage
+                    fixUrlNull(fromPage) ?: fromPage
                 } else {
-                    val id = data.trimEnd('/').substringAfterLast("-")
+                    val slugPart = data.substringBefore('?').trimEnd('/')
+                    val id = slugPart.substringAfterLast("-").takeIf { it.all { ch -> ch.isDigit() } }
+                        ?: Regex("""[?&]id=([^&]+)""").find(data)?.groupValues?.getOrNull(1)
+                        ?: slugPart.substringAfterLast("-")
                     if (id.isBlank()) throw ErrorLoadingException("ID pemutar $name tidak ditemukan.")
                     "$playerHost/?id=$id"
                 }
             }
         }
 
-        val playerDoc = fetchDoc(playerUrl, headers + ("Referer" to "$mainUrl/"))
-        val embeds = mutableListOf<String>()
-        playerDoc.select(".server-item[data-url], [data-url]").forEach { el ->
-            val raw = el.attr("data-url").trim()
-            if (raw.isBlank()) return@forEach
-            val decoded = runCatching {
-                String(Base64.decode(raw, Base64.DEFAULT), Charsets.UTF_8).trim()
-            }.getOrDefault(raw)
-            if (decoded.startsWith("http")) embeds.add(decoded)
-        }
-        playerDoc.select("iframe[src]").forEach { el ->
-            fixUrlNull(el.attr("src").trim())?.let { embeds.add(it) }
+        val playerDoc = fetchDoc(playerUrl, headers + mapOf("Referer" to "$mainUrl/", "Origin" to mainUrl))
+        val playerText = playerDoc.text().trim()
+        if (playerText.contains("Invalid Credentials", ignoreCase = true)) {
+            throw ErrorLoadingException("Server pemutar $name (nontonhemat.link) menolak akses / ID tidak valid. Situs mungkin mengganti domain pemutar.")
         }
 
-        val uniqueEmbeds = embeds.filterNot { it.contains("youtube.com") || it.contains("youtu.be") }.distinct()
+        val embeds = mutableListOf<String>()
+        playerDoc.select(".server-item[data-url], [data-url], [data-embed], [data-src]").forEach { el ->
+            val raw = el.attr("data-url")
+                .ifBlank { el.attr("data-embed") }
+                .ifBlank { el.attr("data-src") }
+                .trim()
+            if (raw.isBlank()) return@forEach
+            val decoded = decodeEmbedAttr(raw)
+            if (decoded.startsWith("http", true)) embeds.add(decoded)
+        }
+        playerDoc.select("iframe[src], iframe[data-src]").forEach { el ->
+            val raw = el.attr("src").ifBlank { el.attr("data-src") }.trim()
+            fixUrlNull(raw)?.let { embeds.add(it) }
+        }
+
+        val uniqueEmbeds = embeds
+            .filterNot { it.contains("youtube.com", true) || it.contains("youtu.be", true) || it.contains("google.com/recaptcha", true) }
+            .distinct()
         if (uniqueEmbeds.isEmpty()) {
-            throw ErrorLoadingException("Tidak ada server pemutar di halaman $name ini.")
+            throw ErrorLoadingException("Tidak ada server pemutar di halaman $name ini (host: ${runCatching { URI(playerUrl).host }.getOrDefault(playerHost)}).")
         }
 
         var foundAny = false
@@ -310,17 +360,23 @@ class Nomat : MainAPI() {
             if (seenSubs.add(sub.url)) subtitleCallback(sub)
         }
 
+        val diagnostics = mutableListOf<String>()
         for (src in uniqueEmbeds) {
+            val hostLabel = runCatching { URI(src).host.orEmpty().removePrefix("www.") }.getOrDefault("embed")
             runCatching {
                 val before = seenLinks.size
                 loadExtractor(src, playerUrl, dedupSubs, counting)
                 if (seenLinks.size == before) {
                     extractPackedMedia(src, playerUrl, counting)
                 }
+                if (seenLinks.size == before) diagnostics.add("$hostLabel: kosong")
+            }.onFailure { err ->
+                diagnostics.add("$hostLabel: ${err.javaClass.simpleName}")
             }
         }
         if (!foundAny) {
-            throw ErrorLoadingException("Tautan putar $name gagal diambil dari server.")
+            val detail = if (diagnostics.isNotEmpty()) " (${diagnostics.take(4).joinToString(", ")})" else ""
+            throw ErrorLoadingException("Tautan putar $name gagal diambil dari server$detail.")
         }
         return true
     }
