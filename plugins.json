@@ -1,0 +1,1344 @@
+[
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Anichin.webp",
+        "fileHash": "sha256-f2be1dfe454ccd24c83c0f101b6ecceed4d09e0ae3c2308c038379834160906e",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 64947,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AsianDrama",
+            "TvSeries",
+            "Movie"
+        ],
+        "version": 2,
+        "internalName": "Anichin",
+        "description": "Donghua subtitle Indonesia dari https://anichin.my (Anichin). Tema AnimeStream dengan pilihan server Base64 (OK.ru, Dailymotion, Rumble, Morencius HLS, d.tube) dan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Anichin.cs3",
+        "name": "Anichin"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Animasu.png",
+        "fileHash": "sha256-41bbf50b8435ddebf57c18a4900fec2b5abcfcebb473f2217896406b2b88681a",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 48488,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "TvSeries"
+        ],
+        "version": 2,
+        "internalName": "Animasu",
+        "description": "Streaming anime & film anime subtitle Indonesia dari https://animasuid.com (Animasu). Dilengkapi metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Animasu.cs3",
+        "name": "Animasu"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/AnimeIndo.png",
+        "fileHash": "sha256-87f48c547bd56aa6ac945cb574c2d7db4226bb56d400429f962bdc3f0735608b",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 56347,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "TvSeries"
+        ],
+        "version": 3,
+        "internalName": "AnimeIndo",
+        "description": "Streaming anime terbaru & tamat subtitle Indonesia dari https://anime-indo.lol (AnimeIndo). Dilengkapi metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/AnimeIndo.cs3",
+        "name": "AnimeIndo"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/ArrowTV.png",
+        "fileHash": "sha256-4a5e3b69d19db8167ad53cff0bfdaab3560764c1bc26eb404f91f28206c8effa",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 66966,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 14,
+        "internalName": "ArrowTV",
+        "description": "Film & serial TV internasional (multi-sumber, subtitle OpenSubtitles) dari https://arrowtv.net",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/ArrowTV.cs3",
+        "name": "ArrowTV"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/AsianCTV.png",
+        "fileHash": "sha256-1ecb60fe14829a08826ca7aa2797952e57b6a77c458149a51b6067907881fa3f",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 58714,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "AsianDrama",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "AsianCTV",
+        "description": "Drama Asia (Korea, China, Jepang, Thailand, Taiwan, Hong Kong, Filipina) English Sub dari https://asianctv.in (AsianCTV). Streaming HLS langsung dari backend dramavibe.cfd (2 CDN) lengkap subtitle otomatis dan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/AsianCTV.cs3",
+        "name": "AsianCTV"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/AyoNonton.png",
+        "fileHash": "sha256-622ff3bdb400ba9cf35763d1896f03b090a5918a3a19a44975853153cb2cc7b0",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 62638,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 1,
+        "internalName": "AyoNonton",
+        "description": "Film bioskop, box office, dan serial subtitle Indonesia dari https://ayononton.digital (AyoNonton). Mengambil server langsung dari sharer.link/data.php (HydraX/Abyss & GDFrame) tanpa halaman iklan, dengan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/AyoNonton.cs3",
+        "name": "AyoNonton"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/BilibiliTV.ico",
+        "fileHash": "sha256-6cf9d8eef108d26b8817eb8b1fc0ef5d76f40ed90e781ad1247b6ce534e0bb54",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 74072,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AsianDrama",
+            "Movie",
+            "TvSeries",
+            "Others"
+        ],
+        "version": 4,
+        "internalName": "BilibiliTV",
+        "description": "Semua konten Bstation (Beranda Trending, Anime, Donghua, Drama Korea/China, Film, Variety, Musik, Gaming, Dokumenter \u2014 OGV + UGC) dari https://www.bilibili.tv/id. Stream fMP4 + audioTracks bawaan CloudStream 3 + subtitle Bahasa Indonesia (.ass). Login akun sendiri lewat pengaturan (\u2699) untuk kualitas sesuai hak akunmu.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/BilibiliTV.cs3",
+        "name": "BilibiliTV"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/BioskopKeren.png",
+        "fileHash": "sha256-be334a5faa46ddc359ca5d4f2054aec275b2cd7d9c303d411f4ab764512f8f20",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 62782,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 5,
+        "internalName": "BioskopKeren",
+        "description": "Film bioskop, serial, dan drama subtitle Indonesia dari https://bioskopkeren.top (BioskopKeren). Pemutar HLS Putarin/Puterin (dekripsi AES-256-GCM otomatis) dengan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/BioskopKeren.cs3",
+        "name": "BioskopKeren"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/BlurayUFR.png",
+        "fileHash": "sha256-da9651e424c23492ca60849e56f89a5fde887480c8bbafa6cf36d1fc69df8922",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 78694,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 20,
+        "internalName": "BlurayUFR",
+        "description": "Film & serial TV subtitle Indonesia dari https://blurayufr.site (kualitas HD/Bluray)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/BlurayUFR.cs3",
+        "name": "BlurayUFR"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/CA3D.png",
+        "fileHash": "sha256-e42aac776a3b10e9f316ceab6ef2d4a732358215b19a9e7f7347955457f1134f",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 62791,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "AsianDrama"
+        ],
+        "version": 2,
+        "internalName": "CA3D",
+        "description": "Streaming donghua 3D subtitle Indonesia dari https://ca3d.site (CA3D). Dilengkapi metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/CA3D.cs3",
+        "name": "CA3D"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Donghub.png",
+        "fileHash": "sha256-944293a0e59ff08b39b122517c1d6fc6330a523ff3c532971b1f6cfb7c36d34f",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 58314,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AsianDrama",
+            "TvSeries"
+        ],
+        "version": 5,
+        "internalName": "Donghub",
+        "description": "Streaming donghua subtitle Indonesia dari https://donghive.vip (Donghub). Dilengkapi metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Donghub.cs3",
+        "name": "Donghub"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/DoramaIndo.svg",
+        "fileHash": "sha256-46913528f11c10cdba662d78958798ab059331cf9eac466f93b725fda5ad9403",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 52028,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "AsianDrama",
+            "TvSeries",
+            "Movie"
+        ],
+        "version": 1,
+        "internalName": "DoramaIndo",
+        "description": "Drama & film Asia (Korea, China, Jepang, Thailand) subtitle Indonesia dari https://doramaindo.ai (DoramaIndo). Menggunakan REST API resmi dengan direct MP4 multi-resolusi dan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/DoramaIndo.cs3",
+        "name": "DoramaIndo"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/DrakorID.png",
+        "fileHash": "sha256-ae9540b47cda1f5a8ab8e34cfd5546477b846cf17866269b2c7072098d999b7b",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 71158,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "AsianDrama",
+            "TvSeries",
+            "Movie"
+        ],
+        "version": 10,
+        "internalName": "DrakorID",
+        "description": "Drama Korea, China, & film Asia subtitle Indonesia dari https://drakorid.cam (DrakorID Biru)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/DrakorID.cs3",
+        "name": "DrakorID"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/DrakorIDTo.png",
+        "fileHash": "sha256-1f3dd8af184ad79c95bc05f09e26c7e6333b15567f9a921d35c1a87e07ddb2f6",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 101646,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "AsianDrama",
+            "TvSeries",
+            "Movie"
+        ],
+        "version": 10,
+        "internalName": "DrakorIDTo",
+        "description": "Drama Korea, China, Jepang, Thailand, & film Asia subtitle Indonesia dari https://drakorid.to \u2014 login akun sendiri lewat pengaturan plugin (\u2699)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/DrakorIDTo.cs3",
+        "name": "DrakorIDTo"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/DrakorIDTop.png",
+        "fileHash": "sha256-37877bc9567f0077081a8291b084a92b80affea0a19787f6aa5b161676c8d215",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 78471,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 10,
+        "internalName": "DrakorIDTop",
+        "description": "Film, serial TV, & drama Korea subtitle Indonesia dari https://indo.drakor-id.top (DrakorID Hijau)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/DrakorIDTop.cs3",
+        "name": "DrakorIDTop"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/DrakorKita.png",
+        "fileHash": "sha256-7e376112f0d8c23cbd30caf7dc228cda48228af891bc8b204df6455eb68a7b12",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 70703,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "AsianDrama",
+            "TvSeries",
+            "Movie"
+        ],
+        "version": 16,
+        "internalName": "DrakorKita",
+        "description": "Drama Korea & film Asia subtitle Indonesia dari https://drakor.kita.mobi",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/DrakorKita.cs3",
+        "name": "DrakorKita"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Dramacool9.webp",
+        "fileHash": "sha256-3cba21d8dca2a4d69738fe9499e5f332a9e8a5a5cdfd3e0f87457c58b4d65fb5",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 54571,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "AsianDrama",
+            "TvSeries",
+            "Movie"
+        ],
+        "version": 1,
+        "internalName": "Dramacool9",
+        "description": "Drama Asia & variety show (Korea, China, Jepang, Thailand, Hong Kong) dari https://dramacool9.com.ro (Dramacool9). Sumber HLS via proxy kisskh-fast dengan multi-subtitle (termasuk Indonesia & Inggris), cadangan vidbasic, dan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Dramacool9.cs3",
+        "name": "Dramacool9"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/DramaEncode.jpg",
+        "fileHash": "sha256-20607183e2d19c06ac014a2bf07d8db814a1844379dad309a5dcca89089c81d3",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 58491,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "AsianDrama",
+            "TvSeries",
+            "Variety",
+            "Movie"
+        ],
+        "version": 1,
+        "internalName": "DramaEncode",
+        "description": "Drama Korea, China, Jepang, variety show & film Asia hardsub Indonesia dari https://dramaencode.autos (DramaEncode). Streaming HLS multi-resolusi (360p/540p/720p) lewat Lulustream (lplaygo/luplaylu) dan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/DramaEncode.cs3",
+        "name": "DramaEncode"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/DramaIDNimegami.svg",
+        "fileHash": "sha256-25888ee8e8dfd8103593c410b99962a89a86f10554747fb0e68eb9ea7add1cc8",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 51415,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "AsianDrama",
+            "TvSeries",
+            "Movie"
+        ],
+        "version": 2,
+        "internalName": "DramaIDNimegami",
+        "description": "Drama & film Asia (Korea, China, Jepang, Thailand) subtitle Indonesia dari https://dramaid.nimegami.id (DramaID Nimegami). REST API resmi dengan direct MP4 multi-resolusi dan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/DramaIDNimegami.cs3",
+        "name": "DramaIDNimegami"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Dubbindo.png",
+        "fileHash": "sha256-db42e1b52a94a62ba70db3c15f591dbd08a9aaba719d9edf993f31e436a1efe2",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 50376,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "Anime",
+            "Cartoon"
+        ],
+        "version": 3,
+        "internalName": "Dubbindo",
+        "description": "Film, serial TV, dan anime dubbing Indonesia dari https://www.dubbindo.site (Dubbindo / UVideo). Direct MP4 240p\u2013720p tanpa iklan dengan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Dubbindo.cs3",
+        "name": "Dubbindo"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/DutaFilm.png",
+        "fileHash": "sha256-be70f0f8ded40fbfbde5e10d68dca5e4a45738cbb59ed4871a7f74329a982b2f",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 68730,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 1,
+        "internalName": "DutaFilm",
+        "description": "Film bioskop, serial TV, & drama Asia subtitle Indonesia dari https://dutafilm.in (HLS langsung 480p/720p/1080p dengan X-Hls-Key + metadata TMDB).",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/DutaFilm.cs3",
+        "name": "DutaFilm"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Dutamovie21.png",
+        "fileHash": "sha256-95bdead5b830826d2f72373cfd9c365a49bd5de9ea540ce98e4ce46742e78bba",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 72356,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 8,
+        "internalName": "Dutamovie21",
+        "description": "Film & serial TV subtitle Indonesia dari https://dutamovie21.stream (Dutamovie21)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Dutamovie21.cs3",
+        "name": "Dutamovie21"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Filem21.png",
+        "fileHash": "sha256-c1a9207055af4f2991602852d9930b26e59d47e228e75488171318f8897cef52",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 72439,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 6,
+        "internalName": "Filem21",
+        "description": "Film & serial TV subtitle Indonesia dari https://tv14.filem21.net (Filem21)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Filem21.cs3",
+        "name": "Filem21"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Filmapik.webp",
+        "fileHash": "sha256-56a9bf21508ab8ab93f20e6da727977e99b0ec004b9a321018326ce8bf7ce5d4",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 67856,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 7,
+        "internalName": "Filmapik",
+        "description": "Film, K-Drama, serial Barat, & anime subtitle Indonesia dari https://filmapik.college",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Filmapik.cs3",
+        "name": "Filmapik"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Ganteng21.png",
+        "fileHash": "sha256-a96a81b42e89454e1548c0c1d7eb35737d537af0c0e01ee96df15f3d8817b222",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 57877,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "AsianDrama",
+            "TvSeries",
+            "Movie"
+        ],
+        "version": 1,
+        "internalName": "Ganteng21",
+        "description": "Nonton drama Korea, drama Asia, dan film subtitle Indonesia dari https://ganteng21.org (Ganteng21). Mendukung halaman multi-episode, embed gtghost ke Abyss/HydraX multi-resolusi dengan subtitle, dan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Ganteng21.cs3",
+        "name": "Ganteng21"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/GfyMultimedx.png",
+        "fileHash": "sha256-93b4e9a67b236652e46e9a238505560fc178064a6a9e699daa88532c0763ebfd",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 100932,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "Anime"
+        ],
+        "version": 28,
+        "internalName": "GfyMultimedx",
+        "description": "Film & serial subtitle Indonesia dari https://gfymultimedx.online \u2014 wajib login lewat pengaturan plugin (\u2699)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/GfyMultimedx.cs3",
+        "name": "GfyMultimedx"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/GudangFilm.jpg",
+        "fileHash": "sha256-41165a64e45824ad5a0420d6da7470a2a2f0ec2a7a15b107aacb4cd2acf3f97f",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 72443,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 2,
+        "internalName": "GudangFilm",
+        "description": "Film bioskop, box office, dan serial subtitle Indonesia dari https://gudangfilm.cam (GudangFilm). Tema Muvipro dengan server Morencius/EARNVID, Abyss/HydraX, dan LuPlay serta metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/GudangFilm.cs3",
+        "name": "GudangFilm"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Idlix.png",
+        "fileHash": "sha256-ad5e5777a0ce0f4b854c36d98ca182c5e6bc1e79bfaed574167ccafd50196b0f",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 105906,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 26,
+        "internalName": "Idlix",
+        "description": "Film, serial TV, drakor, & anime subtitle Indonesia dari https://z4.idlixku.com (IDLIX)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Idlix.cs3",
+        "name": "Idlix"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/IndoXXIdlix.png",
+        "fileHash": "sha256-c7176984705a5945f3706f846cfb755ce631530a65690f677fbf7f0fa09c0707",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 72823,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 1,
+        "internalName": "IndoXXIdlix",
+        "description": "Film & serial TV subtitle Indonesia dari https://indoxxidlix.asia (IndoXXIdlix). Tema Muvipro dengan multi-server Abyss/HydraX, Morencius HLS (fallback tautan download), dan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/IndoXXIdlix.cs3",
+        "name": "IndoXXIdlix"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/JuraganFilm.png",
+        "fileHash": "sha256-c9ba8e3cc9ecce42786eaf80caec78259b977bb6a037b7a6d0731e6a37bb0437",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 93905,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 21,
+        "internalName": "JuraganFilm",
+        "description": "Film, serial TV, drama Korea/China, & anime subtitle Indonesia dari https://tv55.juragan.film",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/JuraganFilm.cs3",
+        "name": "JuraganFilm"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/kawanfilm.png",
+        "fileHash": "sha256-876f66a0593c88b1ae7db6b04d436d11f959132508bd8f3713c9873ac9d8ab80",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 63200,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 14,
+        "internalName": "KawanFilm",
+        "description": "Film & serial TV subtitle Indonesia dari https://web.kawanfilm21.co (KawanFilm21)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/KawanFilm.cs3",
+        "name": "KawanFilm"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/KissAsian.png",
+        "fileHash": "sha256-36c87db6f6e6ef3602f7d2f694d25d577840061ee8613b5d4e830e0b79d5ef3c",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 63599,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "AsianDrama",
+            "TvSeries",
+            "Movie"
+        ],
+        "version": 3,
+        "internalName": "KissAsian",
+        "description": "Drama & film Asia (Korea, Jepang, China, Thailand) subtitle Inggris dari https://kissasians.pro (KissAsian). Pemutar HLS DramaVideo (dekripsi AES-256-CBC otomatis) dengan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/KissAsian.cs3",
+        "name": "KissAsian"
+    },
+    {
+        "iconUrl": "https://kisskh.do/assets/icons/icon-192x192.png",
+        "fileHash": "sha256-b6f14b4c4f79c0e88dc737bfa01371f3616582a2121aa8d1532895952851aacb",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 56548,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "AsianDrama",
+            "TvSeries",
+            "Movie",
+            "Anime"
+        ],
+        "version": 3,
+        "internalName": "KissKH",
+        "description": "Drama & film Asia (Korea, China, Jepang, Thailand, Hollywood) multi-subtitle termasuk Indonesia dari https://kisskh.do (KissKH). Menggunakan API resmi KissKH + token kkey (enc-dec.app) dan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/KissKH.cs3",
+        "name": "KissKH"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/KlikXXi.png",
+        "fileHash": "sha256-8fff8997c813ec60cedcb7afe2bc68457f169084f11c14a71fed7f6b8b310775",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 72465,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 6,
+        "internalName": "KlikXXi",
+        "description": "Film bioskop, box office, dan serial subtitle Indonesia dari https://klikxxi.stream (KlikXXi). Multi-server Abyss/HydraX, Morencius, dan LuPlay dengan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/KlikXXi.cs3",
+        "name": "KlikXXi"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/KlikXXiApp.png",
+        "fileHash": "sha256-bdf37eb23a10c81adbcc1df220e3bf6e77913a926d2ae032806412962f8f2c7a",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 77191,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 4,
+        "internalName": "KlikXXiApp",
+        "description": "Film, serial TV, dan drama subtitle Indonesia dari https://klikxxi.app (KlikXXi App). Klon alternatif KlikXXi dengan multi-server StreamAsia, Hexload, VOE, dan LuPlay serta metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/KlikXXiApp.cs3",
+        "name": "KlikXXiApp"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Kuramanime.png",
+        "fileHash": "sha256-e13e676ce1c05e174a4462bbd0e1d86dc7a2657bf26b2e74cfc4bdd2327fda00",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 60914,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "TvSeries"
+        ],
+        "version": 7,
+        "internalName": "Kuramanime",
+        "description": "Streaming anime sub Indo dari https://v21.kuramanime.bet (Kuramanime). Dilengkapi metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Kuramanime.cs3",
+        "name": "Kuramanime"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Kuronime.png",
+        "fileHash": "sha256-6048e3615c46ed3e3efebf5c6d22396254e1d39d0a5fcbe813001bac3a70b564",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 62383,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "TvSeries"
+        ],
+        "version": 5,
+        "internalName": "Kuronime",
+        "description": "Streaming anime subtitle Indonesia dari https://kuronime.sbs (Kuronime). Dilengkapi metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Kuronime.cs3",
+        "name": "Kuronime"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/LayarAsia.png",
+        "fileHash": "sha256-8c72a21e229f3e37d8436d7ee7a3fd882e9075f6a5b2761a13d79996685375e2",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 123464,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama"
+        ],
+        "version": 26,
+        "internalName": "LayarAsia",
+        "description": "Film, drama Korea/China/Jepang, & anime subtitle Indonesia dari https://server-2.layar.asia (verifikasi Cloudflare di \u2699 bila perlu)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/LayarAsia.cs3",
+        "name": "LayarAsia"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/LayarWarna21.png",
+        "fileHash": "sha256-26767c3277ac8796f3a99d4f46ece7585d7ea35bebf2b3aa2539484e4498b2ea",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 77137,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 4,
+        "internalName": "LayarWarna21",
+        "description": "Film, serial TV, dan box office subtitle Indonesia dari https://layarwarna21.se (LayarWarna21). Dibangun dari HTML katalog pengguna (Muvipro WordPress); bila terblokir ISP di perangkat, aktifkan DNS over HTTPS di CloudStream.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/LayarWarna21.cs3",
+        "name": "LayarWarna21"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/LK21.png",
+        "fileHash": "sha256-d0a13545cf5dd20417742e2dd3383dc30e810f5d7dcd5e4cd7960445bb900ea7",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 81442,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "TvSeries",
+            "Movie"
+        ],
+        "version": 24,
+        "internalName": "LK21",
+        "description": "Film & drama/serial TV subtitle Indonesia dari https://tv13.lk21official.cc & https://tv1.nontondrama.vip (LK21)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/LK21.cs3",
+        "name": "LK21"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/MovieBox.png",
+        "fileHash": "sha256-8a6460922e2d00e88517be4dbaed2496fc243af9696a17fa87c655d8433ccb73",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 100983,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Anime",
+            "Movie",
+            "TvSeries",
+            "Others"
+        ],
+        "version": 27,
+        "internalName": "MovieBox",
+        "description": "Film, serial TV, & drama Indonesia/Korea cepat (katalog ranking-list fork asli, auto-fallback 4 mirror H5, anti video app-upgrade via /subject/download, rekomendasi, multi-bahasa, subtitle Indonesia prioritas, & TMDB) dari https://themoviebox.org (MovieBox)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/MovieBox.cs3",
+        "name": "MovieBox"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Ngefilm.png",
+        "fileHash": "sha256-897de0ad06b0526268a089e4b5f80324139c86c59ce370012790f075df1d7fa7",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 72703,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama"
+        ],
+        "version": 17,
+        "internalName": "Ngefilm",
+        "description": "Film, serial TV, & drama Asia subtitle Indonesia dari https://new39.ngefilm.site (Ngefilm21)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Ngefilm.cs3",
+        "name": "Ngefilm"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Nimegami.png",
+        "fileHash": "sha256-bfca8be9c3fe010a1bf5d73656af4a91f3d4c9be0c541a1075947e4e50857150",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 56633,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "TvSeries"
+        ],
+        "version": 3,
+        "internalName": "Nimegami",
+        "description": "Streaming anime subtitle Indonesia dari https://nimegami.id (Nimegami). Dilengkapi metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Nimegami.cs3",
+        "name": "Nimegami"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Nomat.png",
+        "fileHash": "sha256-a731df4342e9ef969d1652f2f38dc3d163880608a026a4421eecbcb37c81d77c",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 66914,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 7,
+        "internalName": "Nomat",
+        "description": "Film, serial TV, & box office subtitle Indonesia dari https://nomat.world (NOMAT)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Nomat.cs3",
+        "name": "Nomat"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/NontonDramaBlog.jpg",
+        "fileHash": "sha256-4ddf69dbef28edf66dbb353540d3e82a9e0fc8732727f17f43cd8f9f41acdb93",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 77272,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 1,
+        "internalName": "NontonDramaBlog",
+        "description": "Film & serial TV (Korea, Mandarin, Barat, dubbing) subtitle Indonesia dari https://nontondrama.blog (NontonDramaBlog). Streaming HLS multi-resolusi via AsiaStream, Abyss/HydraX, dan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/NontonDramaBlog.cs3",
+        "name": "NontonDramaBlog"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Oploverz.png",
+        "fileHash": "sha256-ec664cf326471b380cb685d3d7d2783da33d112af79bc353e77d17c2b22d27e2",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 66895,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "TvSeries"
+        ],
+        "version": 4,
+        "internalName": "Oploverz",
+        "description": "Streaming anime subtitle Indonesia dari https://oploverz.ch (Oploverz). Dilengkapi metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Oploverz.cs3",
+        "name": "Oploverz"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Oppadrama.png",
+        "fileHash": "sha256-52d9a0f1441a2ebeb25c29574b3902010cf27175225e52096bf1ac47f10919fe",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 79840,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "AsianDrama",
+            "TvSeries",
+            "Movie"
+        ],
+        "version": 18,
+        "internalName": "Oppadrama",
+        "description": "Drama Korea, China, Jepang, & film Asia subtitle Indonesia dari https://oppadrama.io",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Oppadrama.cs3",
+        "name": "Oppadrama"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Otakudesu.png",
+        "fileHash": "sha256-37e67e002f638dc6f523275c0a47392684ef407a4e579f7272fff393e3937d56",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 72024,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Anime",
+            "TvSeries"
+        ],
+        "version": 3,
+        "internalName": "Otakudesu",
+        "description": "Streaming anime ongoing & tamat subtitle Indonesia dari https://otakudesu.blog (Otakudesu). Dilengkapi metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Otakudesu.cs3",
+        "name": "Otakudesu"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/PencuriMovie.ico",
+        "fileHash": "sha256-b8a8fd1990d67b01eef9f824026804ac2e62e82f0ff92c7fc4ed187628848c0e",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 63239,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama"
+        ],
+        "version": 3,
+        "internalName": "PencuriMovie",
+        "description": "Film & drama Melayu/Indonesia (Pencuri Movie & Kepala Bergetar) dari https://pencurimovie.cfd (PencuriMovie). Mendukung VOE, HGCloud, dan subtitle Malay/Indonesia/English dengan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/PencuriMovie.cs3",
+        "name": "PencuriMovie"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/PusatFilm.png",
+        "fileHash": "sha256-b595210078b49b8e3bcc456d9b809b34f3573e2b3f7d8a763f140650e87b7fee",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 79878,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 20,
+        "internalName": "PusatFilm",
+        "description": "Film & serial TV subtitle Indonesia dari https://new3.pusatfilm21info.com (PusatFilm21)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/PusatFilm.cs3",
+        "name": "PusatFilm"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/PusatMovie21.png",
+        "fileHash": "sha256-e1ac0231a6db7d49dadf2b58f336452b43febcefc4601f79efaa7ee9c08ff55e",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 72508,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 5,
+        "internalName": "PusatMovie21",
+        "description": "Film box office, serial TV, dan drama subtitle Indonesia dari https://pusatmovie21.icu (PusatMovie21). Multi-server Abyss/HydraX, Morencius, HGCloud, dan LuPlay dengan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/PusatMovie21.cs3",
+        "name": "PusatMovie21"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Rebahin.png",
+        "fileHash": "sha256-d1513a170d9fc61db48762a3885b61d78deb886a42d8c435bf55a3dab33f9fd2",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 80734,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 22,
+        "internalName": "Rebahin",
+        "description": "Film, serial TV, & drama subtitle Indonesia dari https://rebahin21.stream (Rebahin21)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Rebahin.cs3",
+        "name": "Rebahin"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/SarangFilm21.png",
+        "fileHash": "sha256-3ab2e7c5aa28cf116f01bc6e50be4ba99db8038ba58e08132804628de08c3ea5",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 72279,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 7,
+        "internalName": "SarangFilm21",
+        "description": "Film, serial TV, & film semi subtitle Indonesia dari https://sarangfilm.global (SarangFilm21)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/SarangFilm21.cs3",
+        "name": "SarangFilm21"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Savefilm21.png",
+        "fileHash": "sha256-a96e03ce24b2394fa0d1de38e573bea78e8030eaf972aa71fae0ee3a01c88115",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 72417,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 7,
+        "internalName": "Savefilm21",
+        "description": "Film & serial TV subtitle Indonesia dari https://new13.savefilm21info.com (Savefilm21)",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Savefilm21.cs3",
+        "name": "Savefilm21"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Sokuja.png",
+        "fileHash": "sha256-2c8977d60b69fb17cd8090331e18bee6b5b5981b4b51e7ea3818d05e5c2649df",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 58124,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "TvSeries"
+        ],
+        "version": 5,
+        "internalName": "Sokuja",
+        "description": "Streaming anime subtitle Indonesia dari https://x6.sokuja.uk (Sokuja). Dilengkapi metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Sokuja.cs3",
+        "name": "Sokuja"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/Terbit21.png",
+        "fileHash": "sha256-5fee4724b3ec10a88c29119e8c0d919b92d712eee9d0396030eb34eefc8eb86b",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 62660,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 3,
+        "internalName": "Terbit21",
+        "description": "Film bioskop, box office, dan serial subtitle Indonesia dari https://terbit21official.onl (Terbit21). Mengambil server langsung dari sharer.link/data.php (HydraX/Abyss & GDFrame) tanpa halaman iklan, dengan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/Terbit21.cs3",
+        "name": "Terbit21"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/TokusatsuIndo.png",
+        "fileHash": "sha256-59352b08b5739ae9ee02c9ed57d0191eda083c884ef1f207fcc24e394471ec98",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 70557,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "TvSeries",
+            "Movie"
+        ],
+        "version": 1,
+        "internalName": "TokusatsuIndo",
+        "description": "Serial & film Tokusatsu (Kamen Rider, Ultraman, Super Sentai) subtitle Indonesia dari https://www.tokusatsuindo.com (TokusatsuIndo). Dilengkapi metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/TokusatsuIndo.cs3",
+        "name": "TokusatsuIndo"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/WgFilm21.webp",
+        "fileHash": "sha256-d605b6fd9aa56152d8b3855fb8a7018aff6ce7d9dbf13ba00fedc80cd4166659",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 74324,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 4,
+        "internalName": "WgFilm21",
+        "description": "Film, serial TV, dan anime subtitle Indonesia dari https://alternatif5.wgfilm21.net (WgFilm21). Otomatis memetakan mirror internal ke alternatif aktif, multi-server Abyss/HydraX, Morencius, dan TurboVidHLS dengan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/WgFilm21.cs3",
+        "name": "WgFilm21"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/YunshanID.png",
+        "fileHash": "sha256-488371afa47ff86697d6247508e187b9dc319eb3ee4fd44f841a5d21a2e83b18",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 59780,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "AsianDrama"
+        ],
+        "version": 2,
+        "internalName": "YunshanID",
+        "description": "Streaming donghua subtitle Indonesia dari https://yunshanid.site (YunshanID). Dilengkapi metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/YunshanID.cs3",
+        "name": "YunshanID"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/main/.github/assets/icons/ZeroOneNonton.webp",
+        "fileHash": "sha256-cc6d908c5dd8ab48129403f39c755df78e012e9bec4b5ab66b14b6a4f0c19482",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/bobapanas2/boba-cloudstream",
+        "fileSize": 60005,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "Boba CloudStream"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AsianDrama",
+            "Anime"
+        ],
+        "version": 1,
+        "internalName": "ZeroOneNonton",
+        "description": "Film, serial TV, dan box office subtitle Indonesia dari https://176.125.243.211 (01NONTON). Tema Dooplay dengan pemutar HLS FirePlayer (cinemaz.cc -> cinemaz.top) dan metadata TMDB.",
+        "url": "https://raw.githubusercontent.com/bobapanas2/boba-cloudstream/builds/ZeroOneNonton.cs3",
+        "name": "ZeroOneNonton"
+    }
+]
